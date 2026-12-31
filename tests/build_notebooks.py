@@ -33,9 +33,22 @@ for s in ('train', 'test', 'calls', 'calls_all', 'real'):
     os.makedirs(f'{D}/{s}', exist_ok=True)
     for f in glob.glob(f'/kaggle/input/**/{s}/*', recursive=True):
         to = f'{D}/{s}/{os.path.basename(f)}'
-        if os.path.basename(f).startswith(('meta_', 'audio_', 'text')) and not os.path.exists(to):
+        if os.path.basename(f).startswith(('meta_', 'audio_', 'text', 'ctx')) and not os.path.exists(to):
             os.symlink(f, to)
     print(s, len(os.listdir(f'{D}/{s}')), 'files')"""
+
+TOGETHER = f"""X = os.environ.get('EXTRA', '')            # only used for dry runs
+import torch
+def together(cmds):
+    # one training run per GPU at a time
+    n = max(1, torch.cuda.device_count())
+    for i in range(0, len(cmds), n):
+        ps = []
+        for g, c in enumerate(cmds[i: i + n]):
+            print('$', c, flush=True)
+            ps.append(subprocess.Popen('python ' + c, shell=True, cwd='{R}', env={{**os.environ, 'CUDA_VISIBLE_DEVICES': str(g)}}))
+        assert [p.wait() for p in ps] == [0] * len(ps), 'step failed'"""
+
 
 nb("01_prepare_data", [
     ("markdown", "# 1. Prepare data\nCPU only, internet on. **Save Version > Save & Run All**, so the output can feed the later notebooks."),
@@ -112,20 +125,10 @@ run('du -sh {W}/real')"""),
 nb("04_train", [
     ("markdown", "# 4. Train\nGPU T4 x2, internet on. Add the outputs of notebooks 1, 2, 3 and 3b as inputs."),
     ("code", SETUP), ("code", LINK.replace("os.symlink(f, to)", "shutil.copy(f, to)").replace("so link every", "and slow to read at random, so copy every")),
-    ("code", f"""X = os.environ.get('EXTRA', '')            # only used for dry runs
-C = f'--train {{D}}/train --tests std={{D}}/test calls={{D}}/calls --out {W}/runs {{X}}'
+    ("code", f"""C = f'--train {{D}}/train --tests std={{D}}/test calls={{D}}/calls --out {W}/runs {{X}}'
 REAL = f'--real {{D}}/real'
 assert all(glob.glob(f'{{D}}/{{s}}/text*') for s in ('train', 'test', 'calls', 'calls_all', 'real')), 'add the outputs of notebooks 2, 3 and 3b'
-import torch
-def together(cmds):
-    # one training run per GPU at a time
-    n = max(1, torch.cuda.device_count())
-    for i in range(0, len(cmds), n):
-        ps = []
-        for g, c in enumerate(cmds[i: i + n]):
-            print('$', c, flush=True)
-            ps.append(subprocess.Popen('python ' + c, shell=True, cwd='{R}', env={{**os.environ, 'CUDA_VISIBLE_DEVICES': str(g)}}))
-        assert [p.wait() for p in ps] == [0] * len(ps), 'step failed'"""),
+""" + TOGETHER),
     ("markdown", "Smoke test: each model must be able to memorise 200 clips."),
     ("code", """if not X:
     run('python tests/test_precision.py')
@@ -144,7 +147,8 @@ nb("05_evaluate", [
     ("markdown", "# 5. Export and evaluate\nCPU only, internet on. Add the outputs of notebooks 1 to 4 as inputs.\n\nNo GPU, so it can be repeated freely."),
     ("code", SETUP), ("code", LINK),
     ("code", f"""src = os.path.dirname(glob.glob('/kaggle/input/**/runs/fused_s0.pt', recursive=True)[0])
-shutil.copytree(f'{{src}}/scores', '{W}/runs/scores', dirs_exist_ok=True)
+for d in glob.glob('/kaggle/input/**/runs/scores', recursive=True):       # round one, and round two if it was added
+    shutil.copytree(d, '{W}/runs/scores', dirs_exist_ok=True)
 run(f'python serve/export.py --ckpt {{src}}/fused_s0.pt --out {W}/model')"""),
     ("markdown", "Score the published models and our INT8 file on the same clips."),
     ("code", f"""B, ri = os.environ.get('BASE', ''), '--random_init' if 'random_init' in os.environ.get('EXTRA', '') else ''
@@ -160,7 +164,47 @@ for test, folder, view in (('calls', 'calls', 'equal'), ('std', 'test', 'equal')
 display(Image('{W}/runs/report_calls_equal/delay_vs_interruptions.png'))"""),
 ], False)
 
-nb("06_checks", [
+nb("05b_context", [
+    ("markdown", "# 5b. State of the conversation at every pause\nCPU only, internet on. Add the outputs of notebooks 2 and 3b as inputs.\n\n"
+     "Timing of both speakers up to the pause: how long this turn has run, how this speaker usually pauses, when the other person last spoke. Nothing from after the pause is used."),
+    ("code", SETUP), ("code", LINK),
+    ("code", f"""from huggingface_hub import snapshot_download
+SETS = {{'english': 'eng', 'en-us': 'eng', 'russian': 'rus', 'vietnamese': 'vie', 'indonesian': 'ind', 'italian': 'ita', 'arabic': 'ara'}}
+for s in ('real', 'calls', 'calls_all'):
+    os.makedirs(f'{W}/{{s}}', exist_ok=True)
+ps = []
+for name, lang in SETS.items():
+    f = snapshot_download(f'datahiveai/{{name}}-conversations-sample', repo_type='dataset', allow_patterns='preview/*')
+    ps.append(subprocess.Popen(f'python data/cut_calls.py --calls {{f}}/preview --lang {{lang}} --prefix {{name}}_ --skip IN,PK,SA,ET --context_only {W}/real/ctx_{{name}}.parquet', shell=True, cwd='{R}'))
+f = snapshot_download('datahiveai/hindi-conversations-sample', repo_type='dataset', allow_patterns='preview/*.mp3')
+ps.append(subprocess.Popen(f'python data/cut_calls.py --calls {{f}}/preview --context_only {W}/calls/ctx_hindi.parquet', shell=True, cwd='{R}'))
+assert [p.wait() for p in ps] == [0] * len(ps), 'cutting failed'
+shutil.copy('{W}/calls/ctx_hindi.parquet', '{W}/calls_all/')"""),
+    ("markdown", "How far does timing alone go?"),
+    ("code", f"""for s in ('real', 'calls'):
+    for f in glob.glob(f'{W}/{{s}}/ctx*'):
+        shutil.copy(f, f'{{D}}/{{s}}/')
+run(f'python eval/context_baseline.py --real {{D}}/real --calls {{D}}/calls --out {W}/runs')"""),
+], False)
+
+nb("05c_train_round2", [
+    ("markdown", "# 5c. Second round of training\nGPU T4 x2, internet on. Add the outputs of notebooks 1, 2, 3, 3b, 4 and 5b as inputs.\n\n"
+     "Larger audio encoder, conversation context, and tuning on Hindi calls together. These choices were made after seeing round-one scores on the Hindi calls; "
+     "between round-two models, choose on the validation calls in other languages (the lines starting with ==)."),
+    ("code", SETUP), ("code", LINK.replace("os.symlink(f, to)", "shutil.copy(f, to)").replace("so link every", "and slow to read at random, so copy every")),
+    ("code", TOGETHER + f"""
+C = f'--train {{D}}/train --real {{D}}/real --tests std={{D}}/test calls={{D}}/calls --out {W}/runs {{X}}'
+assert all(glob.glob(f'{{D}}/{{s}}/ctx*') for s in ('calls', 'calls_all', 'real')), 'add the output of notebook 5b'
+R1 = os.path.dirname(glob.glob('/kaggle/input/**/runs/audio-base_s0.pt', recursive=True)[0])
+B = '--encoder openai/whisper-base --checks 3'"""),
+    ("code", f"""AU = [f'train/train.py --mode audio --ctx --tag=-base-ctx --seed {{s}} {{B}} {{C}}' for s in (0, 1, 2)]
+FU = [f'train/train.py --mode fused --ctx --tag=-base-ctx --seed {{s}} {{B}} --init {W}/runs/audio-base-ctx_s0.pt {{R1}}/text_s0.pt {{C}}' for s in (0, 1, 2)]
+together(AU[:2] + [AU[2], FU[0]] + FU[1:])"""),
+    ("code", f"""A = f"--train {{D}}/train --real {{D}}/real --calls {{D}}/calls --calls_all {{D}}/calls_all --out {W}/runs {{X.replace('--random_init', '')}}"
+together([f'train/adapt.py --ckpt {{c}} {{A}}' for c in (f'{{R1}}/audio-base_s0.pt', '{W}/runs/audio-base-ctx_s0.pt', '{W}/runs/fused-base-ctx_s0.pt')])"""),
+], True)
+
+nb("07_checks", [
     ("markdown", "# Checks: are the results on calls real, or a mistake of ours?\nGPU T4 x2, internet on. Add the outputs of notebooks 1 and 2 as inputs."),
     ("code", SETUP), ("code", LINK), ("code", "run(f'python eval/diagnose.py --std {D}/test --calls {D}/calls')"),
 ], True)

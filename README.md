@@ -23,6 +23,10 @@ If the transcript is late or missing, a learned vector takes its place, so the m
 
 At run time the probability can also set how long to wait: reply at once when sure, wait longer when unsure.
 
+## Second round of training
+
+Round-one scores on the Hindi calls were seen before round two was designed (a larger audio encoder, conversation context, and tuning on Hindi calls together). Between round-two models, the choice is made on held-out calls in other languages, not on the Hindi scores.
+
 ## What makes the test fair
 
 - **Real calls.** The headline test uses 22 unscripted Hindi phone calls with one channel per speaker. Labels come from who speaks next, by a fixed timing rule. Nobody checked them by ear, so the results are repeated on the clearest clips only.
@@ -41,7 +45,9 @@ Run the notebooks on Kaggle's free tier with **Save & Run All**. Each clones thi
 | `03_transcripts` | GPU | 1 | Transcripts for training and standard test clips |
 | `03b_real_calls` | GPU | | Real calls in other languages, to learn from |
 | `04_train` | GPU | 1, 2, 3, 3b | Audio, text and fused models, with and without real calls, and the version adapted to Hindi calls |
-| `05_evaluate` | CPU | 1, 2, 3, 4 | Exported model, results tables, chart |
+| `05b_context` | CPU | 2, 3b | Timing of the conversation up to each pause |
+| `05c_train_round2` | GPU | 1, 2, 3, 3b, 4, 5b | Larger audio encoder, conversation context, and both tuned on Hindi calls |
+| `05_evaluate` | CPU | 1, 2, 3, 4 (and 5c) | Exported model, results tables, chart |
 
 Or run the scripts directly; each starts with a usage note.
 

@@ -17,7 +17,12 @@ NAMES = {"smart-turn-v3.2": "Smart Turn v3.2 (audio)", "namo-v1-hindi": "Namo v1
          "audio": "Ours, audio only", "text": "Ours, text only", "fused": "Ours, fused", "fused-no-text": "Ours, fused, transcript missing",
          "fused-adapted": "Ours, fused, adapted to calls", "fused-int8": "Ours, fused, INT8", "audio-base": "Ours, audio only, Whisper Base", "audio-synth": "Ours, audio only, no real calls in training",
          "text-synth": "Ours, text only, no real calls in training", "fused-synth": "Ours, fused, no real calls in training",
-         "fused-synth-no-text": "Ours, fused, no real calls in training, transcript missing"}
+         "fused-synth-no-text": "Ours, fused, no real calls in training, transcript missing",
+         "context-only": "Conversation timing only (no sound, no words)", "audio-base-adapted": "Ours, audio only, Whisper Base, adapted to calls",
+         "audio-base-ctx": "Ours, audio + context, Whisper Base", "audio-base-ctx-no-ctx": "Ours, audio + context, context missing",
+         "audio-base-ctx-adapted": "Ours, audio + context, adapted to calls", "fused-base-ctx": "Ours, audio + text + context, Whisper Base",
+         "fused-base-ctx-no-text": "Ours, audio + text + context, transcript missing", "fused-base-ctx-no-ctx": "Ours, audio + text + context, context missing",
+         "fused-base-ctx-adapted": "Ours, audio + text + context, adapted to calls"}
 
 
 def auc(y, p, w):
@@ -72,7 +77,7 @@ def load(A):
 def more_tables(m, y, gap, call, S, A):
     """Waiting time by confidence, and whether the ranking survives stricter labels. First seed of each system."""
     one = {re.sub(r"_s\d+$", "", k): S[k] for k in sorted(S, reverse=True)}
-    one = {k: one[k] for k in NAMES if k in one and k != "namo-v1-hindi-punct" and not k.endswith("no-text")}
+    one = {k: one[k] for k in NAMES if k in one and k != "namo-v1-hindi-punct" and not k.endswith(("no-text", "no-ctx"))}
     wait = {k: {t: policy.compare(p, y, gap, call, A.latency, t, A.boot) for t in (800, 1200)} for k, p in one.items()}
     L = ["", "## Waiting longer when unsure", "", "The probability sets how long to wait. Waits for each call were chosen on the other calls. "
          "Each row is compared with the plain silence timer that interrupts equally often on the same clips.", "",

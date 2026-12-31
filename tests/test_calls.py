@@ -6,6 +6,11 @@ A = [(0, 2), (2.6, 4), (9, 11), (12.5, 14)]; B = [(4.4, 8.5), (11.2, 11.5)]
 got = [(round(e, 1), y) for e, _, y, *_ in label(A, B)]
 assert got == [(2, False), (4, True)], got
 assert [(round(e, 1), y) for e, _, y, *_ in label(B, A)] == [(8.5, True)]
+# context at a pause must not change when the future changes
+from context import NAMES, context
+c1 = context(A, B, 11, 9); c2 = context([s for s in A if s[0] < 11], [s for s in B if s[0] < 11], 11, 9)
+assert c1 == c2 and len(c1) == len(NAMES), "context looks into the future"
+v = dict(zip(NAMES, np.expm1(c1))); assert abs(v["turn_s"] - 2) < 1e-6 and abs(v["other_last_s"] - 4.1) < 1e-6 and abs(v["other_ago_s"] - 2.5) < 1e-6 and abs(v["my_pause_med"] - .6) < 1e-6, v
 # real speech through the whole script
 SR = 16000
 def say(t, v):

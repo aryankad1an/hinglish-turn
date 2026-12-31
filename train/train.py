@@ -20,6 +20,17 @@ class Scorer:
         self.model, self.tok, self.dev, self.bs, self.workers = model, tok, dev, bs, workers
         self.mel, self.cache = LogMel().to(dev), {}
 
+    def inputs(self, ds, i, drop_text=False, drop_ctx=False):
+        """Everything the model takes besides the sound."""
+        ids, mask, has = self.tokens(ds, i)
+        x = [ids, mask, torch.zeros_like(has) if drop_text and has is not None else has]
+        if hasattr(self.model, "set_scale"):
+            if ("ctx", id(ds)) not in self.cache:
+                self.cache["ctx", id(ds)] = torch.from_numpy(ds.ctx())
+            c = self.cache["ctx", id(ds)][i].to(self.dev)
+            x.append(torch.full_like(c, float("nan")) if drop_ctx else c)
+        return x
+
     def tokens(self, ds, i):
         if self.tok is None:
             return None, None, None
@@ -29,16 +40,14 @@ class Scorer:
         return [t[i].to(self.dev) for t in self.cache[id(ds)]]
 
     @torch.no_grad()
-    def __call__(self, ds, idx=None, drop_text=False):
+    def __call__(self, ds, idx=None, drop_text=False, drop_ctx=False):
         self.model.eval()
         idx, ys, ps, gs = np.arange(len(ds)) if idx is None else idx, [], [], []
         for x, y, i in DataLoader(Subset(ds, idx), self.bs, num_workers=self.workers):
-            ids, mask, has = self.tokens(ds, i)
-            if drop_text and has is not None:
-                has = torch.zeros_like(has)
+            z = self.inputs(ds, i, drop_text, drop_ctx)
             with torch.autocast(self.dev, enabled=self.dev == "cuda"):
                 m = self.mel(x.to(self.dev))
-                out, g = self.model.fuse(m, ids, mask, has) if hasattr(self.model, "fuse") else (self.model(m, ids, mask, has), torch.zeros(len(x)))
+                out, g = self.model.fuse(m, *z) if hasattr(self.model, "fuse") else (self.model(m, *z), torch.zeros(len(x)))
             ps.append(torch.sigmoid(out.float()).cpu().numpy()); gs.append(g.float().cpu().numpy()); ys.append(y.numpy())
         return np.concatenate(ys), np.concatenate(ps), np.concatenate(gs)
 
@@ -59,10 +68,12 @@ def main(A):
     torch.manual_seed(A.seed); np.random.seed(A.seed)
     os.makedirs(A.out, exist_ok=True)
     dev, name = "cuda" if torch.cuda.is_available() else "cpu", f"{A.mode}{A.tag}_s{A.seed}"
-    model = build(A.mode, A.random_init, A.encoder).to(dev)
+    model = build(A.mode, A.random_init, A.encoder, A.ctx).to(dev)
+    core = model.base if A.ctx else model
     for f in A.init or []:                                       # fused: start from the two single-branch models
-        sd = {k: v for k, v in torch.load(f, map_location=dev, weights_only=False)["model"].items() if not k.startswith("head.")}
-        r = model.load_state_dict(sd, strict=False)
+        sd = {k.removeprefix("base."): v for k, v in torch.load(f, map_location=dev, weights_only=False)["model"].items()}
+        sd = {k: v for k, v in sd.items() if not k.startswith(("head.", "net.", "mean", "std"))}
+        r = core.load_state_dict(sd, strict=False)
         assert not r.unexpected_keys, r.unexpected_keys
         print("loaded", len(sd), "tensors from", f)
     tok = None if A.mode == "audio" else get_tokenizer(A.random_init)
@@ -96,7 +107,9 @@ def main(A):
         w = w * share
     dl = DataLoader(Subset(ds, tr), A.bs, sampler=WeightedRandomSampler(w, len(tr)), num_workers=A.workers, drop_last=len(tr) > A.bs,
                     pin_memory=dev == "cuda", worker_init_fn=lambda i: np.random.seed(torch.initial_seed() % 2**32))
-    warmed = ("audio.", "text.") + (("attn.", "proj.") if A.init else ())
+    warmed = tuple(("base." if A.ctx else "") + k for k in ("audio.", "text.") + (("attn.", "proj.") if A.init else ()))
+    if A.ctx:
+        model.set_scale(torch.from_numpy(ds.ctx()[tr]).to(dev))
     old = [p for n, p in model.named_parameters() if n.startswith(warmed) and p.requires_grad]
     new = [p for n, p in model.named_parameters() if not n.startswith(warmed) and p.requires_grad]
     opt = torch.optim.AdamW([{"params": old, "lr": A.lr}, {"params": new, "lr": A.lr_new}], weight_decay=0.01)
@@ -106,32 +119,41 @@ def main(A):
     scaler, lossf = torch.amp.GradScaler(dev, enabled=dev == "cuda"), torch.nn.BCEWithLogitsLoss()
     score = Scorer(model, tok, dev, A.bs * 2, A.workers)
 
-    best, bad, log = -1, 0, []
+    best, bad, log, every = -1, 0, [], max(1, len(dl) // A.checks)
+
+    def check(ep, loss, sec):
+        nonlocal best, bad
+        ds.augment = False
+        y, p, _ = score(ds, va)
+        m = quick_metrics(y, p)
+        log.append({"epoch": ep, "train_loss": round(loss, 4), "seconds": round(sec), **m})
+        print("==", log[-1], flush=True)
+        if m["auc"] > best:
+            best, bad = m["auc"], 0
+            torch.save({"model": model.state_dict(), "thr": threshold_at(y, p), "log": log, "args": vars(A)}, f"{A.out}/{name}.pt")
+        else:
+            bad += 1
+        ds.trim, ds.augment = True, not A.overfit
+        model.train()
+
     for ep in range(A.epochs):
         ds.trim, ds.augment = True, not A.overfit
         model.train(); t, tot = time.time(), 0.0
         for i, (x, y, j) in enumerate(dl):
-            ids, mask, has = score.tokens(ds, j)
+            z = score.inputs(ds, j)
             with torch.autocast(dev, enabled=dev == "cuda"):
-                loss = lossf(model(score.mel(x.to(dev)), ids, mask, has).float(), y.to(dev))
+                loss = lossf(model(score.mel(x.to(dev)), *z).float(), y.to(dev))
             opt.zero_grad(); scaler.scale(loss).backward(); scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt); scaler.update(); sch.step(); tot += loss.item()
             assert math.isfinite(loss.item()), "loss is not finite"
             if i % 100 == 0:
                 print(f"ep {ep} step {i}/{len(dl)} loss {loss.item():.4f}", flush=True)
-        ds.augment = False
-        y, p, _ = score(ds, va)
-        m = quick_metrics(y, p)
-        log.append({"epoch": ep, "train_loss": round(tot / len(dl), 4), "seconds": round(time.time() - t), **m})
-        print("==", log[-1], flush=True)
-        if m["auc"] > best:
-            best, bad = m["auc"], 0
-            torch.save({"model": model.state_dict(), "thr": threshold_at(y, p), "log": log, "args": vars(A)}, f"{A.out}/{name}.pt")
-        elif not A.overfit:
-            bad += 1
-            if bad >= 2:
-                break
+            if (i + 1) % every == 0 and len(dl) - i - 1 >= every:           # part-way checks: real calls are learned quickly
+                check(round(ep + (i + 1) / len(dl), 2), tot / (i + 1), time.time() - t)
+        check(ep + 1, tot / len(dl), time.time() - t)
+        if bad >= 2 * A.checks and not A.overfit:
+            break
     json.dump(log, open(f"{A.out}/{name}.log.json", "w"), indent=1)
     if A.overfit:
         best_auc = max(e["auc"] for e in log)
@@ -149,6 +171,9 @@ def main(A):
             if A.mode == "fused":                                 # what happens when the transcript is late
                 y, p, g = score(d, drop_text=True)
                 save_scores(A.out, f"fused{A.tag}-no-text_s{A.seed}", test, view, d, y, p, g)
+            if A.ctx and "call" in d.meta:                        # what happens when only the speaker can be heard
+                y, p, g = score(d, drop_ctx=True)
+                save_scores(A.out, f"{A.mode}{A.tag}-no-ctx_s{A.seed}", test, view, d, y, p, g)
 
 
 if __name__ == "__main__":
@@ -157,7 +182,8 @@ if __name__ == "__main__":
     q.add_argument("--train", required=True); q.add_argument("--tests", nargs="+", required=True, help="name=folder")
     q.add_argument("--real", help="folder of clips cut from real calls (not the test calls)"); q.add_argument("--real_share", type=float, default=0.5)
     q.add_argument("--encoder", default="openai/whisper-tiny"); q.add_argument("--tag", default="", help="added to the output name")
-    q.add_argument("--init", nargs="*"); q.add_argument("--out", default="runs")
+    q.add_argument("--ctx", action="store_true", help="use the state of the conversation (ctx*.parquet)")
+    q.add_argument("--checks", type=int, default=1, help="validations per epoch"); q.add_argument("--init", nargs="*"); q.add_argument("--out", default="runs")
     q.add_argument("--epochs", type=int, default=4); q.add_argument("--bs", type=int, default=32)
     q.add_argument("--lr", type=float, default=2e-5); q.add_argument("--lr_new", type=float, default=1e-3)
     q.add_argument("--workers", type=int, default=os.cpu_count()); q.add_argument("--seed", type=int, default=0)

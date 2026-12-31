@@ -30,6 +30,8 @@ def main(A):
     from onnxruntime.quantization import quantize_dynamic, QuantType
     m, ck = load(A.ckpt)
     mode = ck["args"]["mode"]
+    if ck["args"].get("ctx"):
+        m = m.base                       # the live demo hears one side only, so export the model without conversation context
     assert mode != "text", "the demo needs audio: export the audio or fused model"
     for part in ("audio", "text"):
         if hasattr(m, part):

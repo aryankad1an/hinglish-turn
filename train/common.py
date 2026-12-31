@@ -7,6 +7,9 @@ from transformers.audio_utils import mel_filter_bank
 SR, N, TAIL = 16000, 8 * 16000, 3200          # TAIL = 200 ms of trailing silence
 
 
+N_CTX = 12                                      # values per pause, see data/context.py
+
+
 class Clips(torch.utils.data.Dataset):
     def __init__(self, *folders, with_text=True):
         self.audio, metas = [], []
@@ -27,6 +30,18 @@ class Clips(torch.utils.data.Dataset):
             need = self.meta.language.isin(["hin", "eng"])
             missing = (~self.meta.id[need].isin(t.index)).mean()
             assert missing < 0.01, f"{folders}: {missing:.1%} of Hindi and English clips have no transcript row"
+
+        c = [c for f in folders for c in sorted(glob.glob(f"{f}/ctx*.parquet"))]
+        if c:                                   # state of the conversation at the pause; missing for clips that are not from calls
+            c = pd.concat(map(pd.read_parquet, c)).drop_duplicates("id").set_index("id")
+            self.meta = self.meta.drop(columns=[k for k in c if k in self.meta]).join(c, on="id")
+            if "call" in self.meta:
+                got = self.meta[self.meta.call.notna()][list(c)].notna().all(axis=1).mean()
+                assert got > 0.99, f"{folders}: context for only {got:.1%} of the call clips"
+
+    def ctx(self):
+        k = [c for c in self.meta if c.startswith("ctx_")]
+        return self.meta[k].values.astype(np.float32) if k else np.full((len(self.meta), N_CTX), np.nan, np.float32)
 
     def __len__(self):
         return len(self.meta)

@@ -6,9 +6,11 @@ Each speaker is on their own channel, so the label comes from timing, not from a
   dropped   overlap, short acknowledgements ("haan", "hmm"), long silences, anything unclear
 Output has the same layout as prepare.py, so train.py can use it directly.
 """
-import argparse, glob, json, math, os
+import argparse, glob, json, math, os, sys
 import numpy as np, pandas as pd, soundfile as sf
 from scipy.signal import resample_poly
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from context import NAMES, context
 
 SR, N, TAIL = 16000, 8 * 16000, 3200
 MAX_HOLD, MAX_REPLY, MIN_TAKEOVER, MIN_TURN = 3.0, 2.0, 1.0, 1.0
@@ -53,11 +55,12 @@ def label(a, b):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--calls", required=True, help="folder with two-channel audio files")
-    p.add_argument("--out", required=True)
+    p.add_argument("--out")
     p.add_argument("--all_out", help="also save every clip here, without the per-speaker cap")
     p.add_argument("--per_speaker", type=int, default=30, help="max clips per speaker per label, so nobody dominates")
     p.add_argument("--dataset", default="datahive"); p.add_argument("--lang", default="hin"); p.add_argument("--prefix", default="")
     p.add_argument("--part", type=int, default=0, help="number of the output file, so several languages can share a folder")
+    p.add_argument("--context_only", help="write only this file: the state of the conversation at every pause, for clips cut earlier")
     p.add_argument("--skip", default="", help="countries to leave out, from metadata.jsonl, for example IN,PK")
     p.add_argument("--check", type=int, default=0, help="optional: clips to export for checking by ear")
     a = p.parse_args()
@@ -77,14 +80,19 @@ def main():
                 keep = set(rng.permutation(len(e))[: a.per_speaker])
                 for k in range(len(e)):
                     end, start, _, gap, spoken, back = e[k]
+                    ctx = dict(zip([f"ctx_{n}" for n in NAMES], context(seg[c], seg[1 - c], end, start)))
+                    if a.context_only:
+                        rows.append(dict(id=f"{a.prefix}{name}_{'LR'[c]}_{end:.2f}", **ctx)); continue
                     j = int(end * SR) + TAIL
                     x = ch[c][max(0, int(start * SR), j - N): j]
                     audio.append((np.pad(x, (N - len(x), 0)).clip(-1, 1) * 32767).astype(np.int16))
                     rows.append(dict(id=f"{a.prefix}{name}_{'LR'[c]}_{end:.2f}", language=a.lang, endpoint_bool=y, midfiller=None, endfiller=None,
                                      synthetic=False, dataset=a.dataset, n=len(x), speech_end=N - TAIL, call=a.prefix + name,
                                      speaker=f"{a.prefix}{name}_{'LR'[c]}", pause_s=round(end, 2), gap_ms=round(gap * 1000), in_test=k in keep,
-                                     reply_s=round(spoken, 2), back_s=round(min(back, 999), 2)))
+                                     reply_s=round(spoken, 2), back_s=round(min(back, 999), 2), **ctx))
         print(name, "clips so far", len(rows), flush=True)
+    if a.context_only:
+        pd.DataFrame(rows).to_parquet(a.context_only); print(a.lang, "context for", len(rows), "pauses"); return
     os.makedirs(f"{a.out}/check" if a.check else a.out, exist_ok=True)
     d, audio = pd.DataFrame(rows), np.stack(audio)
     if a.all_out:                                                        # every clip, for adapting to the calls outside the test fold
