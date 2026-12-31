@@ -29,7 +29,7 @@ run('pip install -q silero-vad onnxruntime onnx')"""
 
 LINK = """# Kaggle inputs are read-only, so link every prepared file into one writable folder
 D = '/tmp/D'
-for s in ('train', 'test', 'calls'):
+for s in ('train', 'test', 'calls', 'calls_all'):
     os.makedirs(f'{D}/{s}', exist_ok=True)
     for f in glob.glob(f'/kaggle/input/**/{s}/*', recursive=True):
         to = f'{D}/{s}/{os.path.basename(f)}'
@@ -56,10 +56,11 @@ nb("02_calls_and_baselines", [
     ("code", SETUP),
     ("code", f"""from huggingface_hub import snapshot_download
 calls = snapshot_download('datahiveai/hindi-conversations-sample', repo_type='dataset', allow_patterns='preview/*.mp3')
-run(f'python data/cut_calls.py --calls {{calls}}/preview --out {W}/calls')
-run('python data/transcribe.py --folders {W}/calls')"""),
+run(f'python data/cut_calls.py --calls {{calls}}/preview --out {W}/calls --all_out {W}/calls_all')
+run('python data/transcribe.py --folders {W}/calls_all')"""),
     ("code", f"""import pandas as pd
-m = pd.read_parquet('{W}/calls/meta_000.parquet').merge(pd.read_parquet('{W}/calls/text.parquet'), on='id')
+m = pd.read_parquet('{W}/calls_all/meta_000.parquet').merge(pd.read_parquet('{W}/calls_all/text.parquet'), on='id')
+m[m.in_test][['id', 'text']].to_parquet('{W}/calls/text.parquet')
 print('empty transcripts:', round((m.text == '').mean(), 4))
 print(m.sample(12, random_state=0)[['endpoint_bool', 'gap_ms', 'text']].to_string())
 run('python eval/baselines.py --tests calls={W}/calls --out {W}/runs')
@@ -103,7 +104,7 @@ assert all(glob.glob(f'{{D}}/{{s}}/text*') for s in ('train', 'test', 'calls')),
     ("code", "run(f'python train/train.py --mode audio {C}')\nrun(f'python train/train.py --mode text {C}')"),
     ("code", f"for s in (0, 1, 2):\n    run(f'python train/train.py --mode fused --seed {{s}} --init {W}/runs/audio_s0.pt {W}/runs/text_s0.pt {{C}}')"),
     ("markdown", "Adapt to real calls, always testing on calls the model has not heard."),
-    ("code", f"""run(f"python train/adapt.py --ckpt {W}/runs/fused_s0.pt --train {{D}}/train --calls {{D}}/calls --out {W}/runs {{X.replace('--random_init', '')}}")"""),
+    ("code", f"""run(f"python train/adapt.py --ckpt {W}/runs/fused_s0.pt --train {{D}}/train --calls {{D}}/calls --calls_all {{D}}/calls_all --out {W}/runs {{X.replace('--random_init', '')}}")"""),
 ], True)
 
 nb("05_evaluate", [

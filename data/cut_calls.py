@@ -53,6 +53,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--calls", required=True, help="folder with two-channel audio files")
     p.add_argument("--out", required=True)
+    p.add_argument("--all_out", help="also save every clip here, without the per-speaker cap")
     p.add_argument("--per_speaker", type=int, default=30, help="max clips per speaker per label, so nobody dominates")
     p.add_argument("--dataset", default="datahive")
     p.add_argument("--check", type=int, default=100, help="clips to export for checking by ear")
@@ -67,18 +68,23 @@ def main():
             ev = list(label(seg[c], seg[1 - c]))
             for y in (False, True):
                 e = [v for v in ev if v[2] == y]
-                for k in sorted(rng.permutation(len(e))[: a.per_speaker]):
+                keep = set(rng.permutation(len(e))[: a.per_speaker])
+                for k in range(len(e)):
                     end, start, _, gap = e[k]
                     j = int(end * SR) + TAIL
                     x = ch[c][max(0, int(start * SR), j - N): j]
                     audio.append((np.pad(x, (N - len(x), 0)).clip(-1, 1) * 32767).astype(np.int16))
                     rows.append(dict(id=f"{name}_{'LR'[c]}_{end:.2f}", language="hin", endpoint_bool=y, midfiller=None, endfiller=None,
                                      synthetic=False, dataset=a.dataset, n=len(x), speech_end=N - TAIL, call=name,
-                                     speaker=f"{name}_{'LR'[c]}", pause_s=round(end, 2), gap_ms=round(gap * 1000)))
+                                     speaker=f"{name}_{'LR'[c]}", pause_s=round(end, 2), gap_ms=round(gap * 1000), in_test=k in keep))
         print(name, "clips so far", len(rows), flush=True)
     os.makedirs(f"{a.out}/check", exist_ok=True)
-    d = pd.DataFrame(rows)
-    np.save(f"{a.out}/audio_000.npy", np.stack(audio)); d.to_parquet(f"{a.out}/meta_000.parquet")
+    d, audio = pd.DataFrame(rows), np.stack(audio)
+    if a.all_out:                                                        # every clip, for adapting to the calls outside the test fold
+        os.makedirs(a.all_out, exist_ok=True)
+        np.save(f"{a.all_out}/audio_000.npy", audio); d.to_parquet(f"{a.all_out}/meta_000.parquet"); print("all clips", len(d))
+    audio, d = audio[d.in_test.values], d[d.in_test].reset_index(drop=True)
+    np.save(f"{a.out}/audio_000.npy", audio); d.to_parquet(f"{a.out}/meta_000.parquet")
     pick = rng.permutation(len(d))[: a.check]
     for i in pick:
         sf.write(f"{a.out}/check/{d.id[i]}.wav", audio[i][N - d.n[i]:], SR)
