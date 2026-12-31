@@ -1,0 +1,10 @@
+torch
+transformers
+silero-vad
+onnxruntime
+soundfile
+scipy
+pandas
+pyarrow
+scikit-learn
+huggingface_hub

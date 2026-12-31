@@ -1,0 +1,105 @@
+"""Shared data loading, features and metrics."""
+import glob
+import numpy as np, pandas as pd, torch
+from sklearn.metrics import f1_score, roc_auc_score, accuracy_score, balanced_accuracy_score
+from transformers.audio_utils import mel_filter_bank
+
+SR, N, TAIL = 16000, 8 * 16000, 3200          # TAIL = 200 ms of trailing silence
+
+
+class Clips(torch.utils.data.Dataset):
+    def __init__(self, folder):
+        self.audio, metas = [], []
+        for k, m in enumerate(sorted(glob.glob(f"{folder}/meta_*.parquet"))):
+            d = pd.read_parquet(m)
+            d["part"], d["row"] = k, np.arange(len(d))
+            metas.append(d)
+            self.audio.append(np.load(m.replace("meta_", "audio_").replace(".parquet", ".npy"), mmap_mode="r"))
+        self.meta = pd.concat(metas, ignore_index=True)
+        self.trim, self.augment = True, False
+
+    def __len__(self):
+        return len(self.meta)
+
+    def __getitem__(self, i):
+        m = self.meta.iloc[i]
+        x = self.audio[m.part][m.row].astype(np.float32) / 32767
+        if self.trim:
+            x = trim_tail(x, int(m.speech_end), N - int(m.n))
+        if self.augment:
+            x = augment(x)
+        return torch.from_numpy(x.astype(np.float32)), np.float32(m.endpoint_bool), i
+
+
+def trim_tail(x, end, start):
+    """Give every clip exactly 200 ms after speech stops, so silence length carries no label."""
+    if end < 0:
+        return x
+    have = len(x) - end
+    if have >= TAIL:
+        y = x[: end + TAIL]
+    else:                                      # extend with the clip's own quietest 50 ms, not digital zero
+        body = x[start:]
+        k = len(body) // 800
+        fr = body[: k * 800].reshape(k, 800)
+        q = fr[np.argmin((fr ** 2).mean(1))]
+        y = np.concatenate([x, np.resize(np.concatenate([q, q[::-1]]), TAIL - have)])
+    return np.pad(y, (max(0, N - len(y)), 0))[-N:]
+
+
+def augment(x, rng=np.random):
+    if rng.random() < 0.5:                     # noise at 5 to 20 dB SNR
+        p = (x ** 2).mean() + 1e-9
+        x = x + rng.randn(len(x)) * np.sqrt(p / 10 ** (rng.uniform(5, 20) / 10))
+    if rng.random() < 0.3:                     # 8 kHz telephone band
+        f = np.fft.rfft(x)
+        hz = np.fft.rfftfreq(len(x), 1 / SR)
+        f[(hz < 300) | (hz > 3400)] = 0
+        x = np.fft.irfft(f, len(x))
+    return x * 10 ** (rng.uniform(-6, 6) / 20)
+
+
+class LogMel(torch.nn.Module):
+    """Same output as WhisperFeatureExtractor(chunk_length=8, do_normalize=True), but batched on GPU."""
+    def __init__(self):
+        super().__init__()
+        fb = mel_filter_bank(201, 80, 0.0, 8000.0, SR, norm="slaney", mel_scale="slaney")
+        self.register_buffer("fb", torch.tensor(fb.T, dtype=torch.float32), persistent=False)
+        self.register_buffer("win", torch.hann_window(400), persistent=False)
+
+    @torch.no_grad()
+    def forward(self, x):
+        x = (x - x.mean(1, keepdim=True)) / torch.sqrt(x.var(1, keepdim=True, unbiased=False) + 1e-7)
+        s = torch.stft(x, 400, 160, window=self.win, return_complex=True)[..., :-1].abs() ** 2
+        m = torch.clamp(self.fb @ s, min=1e-10).log10()
+        m = torch.maximum(m, m.amax((1, 2), keepdim=True) - 8)
+        return (m + 4) / 4
+
+
+def threshold_at(y, p, fcr=0.05):
+    """Lowest threshold that cuts off at most `fcr` of the HOLD clips."""
+    h = np.sort(p[y == 0])[::-1]
+    return float(np.nextafter(h[int(np.floor(fcr * len(h)))], np.inf))
+
+
+def metrics(y, p, thr, boot=1000, seed=0):
+    y, p = np.asarray(y).astype(int), np.asarray(p, dtype=np.float64)
+
+    def one(y, p):
+        hat = p >= thr
+        return {"acc": accuracy_score(y, hat), "bal_acc": balanced_accuracy_score(y, hat), "f1": f1_score(y, hat),
+                "auc": roc_auc_score(y, p), "false_cutoff": hat[y == 0].mean(),
+                "catch@5%": (p[y == 1] >= threshold_at(y, p)).mean()}
+
+    r, rng, bs = one(y, p), np.random.default_rng(seed), []
+    while len(bs) < boot:
+        k = rng.integers(0, len(y), len(y))
+        if 0 < y[k].sum() < len(y):
+            bs.append(one(y[k], p[k]))
+    b = pd.DataFrame(bs)
+    out = {"n": len(y)}
+    for k, v in r.items():
+        out[k] = round(float(v), 4)
+        if boot:
+            out[k + "_ci"] = [round(float(q), 4) for q in b[k].quantile([.025, .975])]
+    return out
