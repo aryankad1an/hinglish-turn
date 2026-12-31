@@ -18,6 +18,7 @@ NAMES = {"smart-turn-v3.2": "Smart Turn v3.2 (audio)", "namo-v1-hindi": "Namo v1
          "fused-adapted": "Ours, fused, adapted to calls", "fused-int8": "Ours, fused, INT8", "audio-base": "Ours, audio only, Whisper Base", "audio-synth": "Ours, audio only, no real calls in training",
          "text-synth": "Ours, text only, no real calls in training", "fused-synth": "Ours, fused, no real calls in training",
          "fused-synth-no-text": "Ours, fused, no real calls in training, transcript missing",
+         "combined-adapted": "Ours, sound (tuned on Hindi calls) + timing", "combined-zero-hindi": "Ours, sound + timing, no Hindi calls used",
          "context-only": "Conversation timing only (no sound, no words)", "audio-base-adapted": "Ours, audio only, Whisper Base, adapted to calls",
          "audio-base-ctx": "Ours, audio + context, Whisper Base", "audio-base-ctx-no-ctx": "Ours, audio + context, context missing",
          "audio-base-ctx-adapted": "Ours, audio + context, adapted to calls", "fused-base-ctx": "Ours, audio + text + context, Whisper Base",
@@ -208,7 +209,7 @@ def chart(d, y, gap, S, A):
     import matplotlib; matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     ink, soft, grid = "#191919", "#666666", "#e1e0d9"
-    pick = [(k, n, c) for pre, n, c in (("fused_", "Ours, fused", "#257de0"), ("smart-turn", "Smart Turn v3.2", "#f47230"), ("namo-v1-hindi", "Namo v1 Hindi", "#00b894")) for k in [next((k for k in S if k.startswith(pre)), None)] if k]
+    pick = [(k, n, c) for pre, n, c in ((A.focus, NAMES.get(A.focus, "Ours, fused"), "#257de0"), ("smart-turn", "Smart Turn v3.2", "#f47230"), ("namo-v1-hindi", "Namo v1 Hindi", "#00b894")) for k in [next((k for k in S if k.startswith(pre)), None)] if k]
     f, ax = plt.subplots(figsize=(7.2, 4.4), dpi=200); f.patch.set_facecolor("#ffffff"); ax.set_facecolor("#ffffff")
     hold = y == 0
     T = np.arange(200, 1501, 20)

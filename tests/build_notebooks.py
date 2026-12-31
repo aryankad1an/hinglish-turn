@@ -204,6 +204,25 @@ together(AU[:2] + [AU[2], FU[0]] + FU[1:])"""),
 together([f'train/adapt.py --ckpt {{c}} {{A}}' for c in (f'{{R1}}/audio-base_s0.pt', '{W}/runs/audio-base-ctx_s0.pt', '{W}/runs/fused-base-ctx_s0.pt')])"""),
 ], True)
 
+nb("06_final", [
+    ("markdown", "# 6. Final comparison\nCPU only, internet on. Add the outputs of notebooks 2, 3b, 4, 5, 5b and 5c as inputs.\n\n"
+     "Combines sound with conversation timing, then compares every system on the same Hindi calls. Reuses the scores already computed."),
+    ("code", SETUP), ("code", LINK),
+    ("code", f"""for d in sorted(glob.glob('/kaggle/input/**/runs/scores', recursive=True)):
+    shutil.copytree(d, '{W}/runs/scores', dirs_exist_ok=True)
+for f in glob.glob('{W}/runs/scores/*.std.*'):                        # the public test set was reported in notebook 5
+    os.remove(f)
+ck = glob.glob('/kaggle/input/**/runs/audio-base_s0.pt', recursive=True)[0]
+run(f'python eval/combine.py --ckpt {{ck}} --real {{D}}/real --calls {{D}}/calls --runs {W}/runs')"""),
+    ("code", f"""from IPython.display import Image, Markdown, display
+from huggingface_hub import snapshot_download
+hindi = snapshot_download('datahiveai/hindi-conversations-sample', repo_type='dataset', allow_patterns='preview/*.mp3')
+run(f'python data/cut_calls.py --calls {{hindi}}/preview --out /tmp/facts')            # length of each reply, to test stricter labels
+run(f'python eval/evaluate.py --runs {W}/runs --test calls --folder {{D}}/calls --latency 100 --facts /tmp/facts --focus combined-adapted')
+display(Markdown(open('{W}/runs/report_calls_equal/results.md').read()))
+display(Image('{W}/runs/report_calls_equal/delay_vs_interruptions.png'))"""),
+], False)
+
 nb("07_checks", [
     ("markdown", "# Checks: are the results on calls real, or a mistake of ours?\nGPU T4 x2, internet on. Add the outputs of notebooks 1 and 2 as inputs."),
     ("code", SETUP), ("code", LINK), ("code", "run(f'python eval/diagnose.py --std {D}/test --calls {D}/calls')"),

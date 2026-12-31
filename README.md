@@ -78,7 +78,8 @@ Run the notebooks on Kaggle's free tier with **Save & Run All**. Each clones thi
 | `04_train` | GPU | 1, 2, 3, 3b | Audio, text and fused models, with and without real calls, and the version adapted to Hindi calls |
 | `05b_context` | CPU | 2, 3b | Timing of the conversation up to each pause |
 | `05c_train_round2` | GPU | 1, 2, 3, 3b, 4, 5b | Larger audio encoder, conversation context, and both tuned on Hindi calls |
-| `05_evaluate` | CPU | 1, 2, 3, 4 (and 5c) | Exported model, results tables, chart |
+| `05_evaluate` | CPU | 1, 2, 3, 4 | Exported model, results tables, chart |
+| `06_final` | CPU | 2, 3b, 4, 5, 5b, 5c | Sound combined with timing, and the final comparison on Hindi calls |
 
 Or run the scripts directly; each starts with a usage note.
 

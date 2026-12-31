@@ -9,6 +9,8 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import roc_auc_score
 from sklearn.model_selection import GroupKFold, cross_val_predict
 
+MODEL = dict(max_iter=150, learning_rate=0.05, max_leaf_nodes=15, l2_regularization=1.0, class_weight="balanced", random_state=0)
+
 
 def load(folder):
     m = pd.concat(map(pd.read_parquet, sorted(glob.glob(f"{folder}/meta_*.parquet"))), ignore_index=True)
@@ -22,7 +24,7 @@ if __name__ == "__main__":
     q = argparse.ArgumentParser(); q.add_argument("--real", required=True); q.add_argument("--calls", required=True); q.add_argument("--out", default="runs")
     A = q.parse_args()
     (mr, X, y, names), (mc, Xc, yc, _) = load(A.real), load(A.calls)
-    m = HistGradientBoostingClassifier(max_iter=150, learning_rate=0.05, max_leaf_nodes=15, l2_regularization=1.0, class_weight="balanced", random_state=0)
+    m = HistGradientBoostingClassifier(**MODEL)
     p = cross_val_predict(m, X, y, groups=mr.call, cv=GroupKFold(5), method="predict_proba")[:, 1]
     print("other languages, held-out calls: AUC", round(roc_auc_score(y, p), 4))
     for n, v in sorted(((n, roc_auc_score(y, X[:, i])) for i, n in enumerate(names)), key=lambda z: -abs(z[1] - .5)):
