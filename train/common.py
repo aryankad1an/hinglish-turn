@@ -103,9 +103,22 @@ def quick_metrics(y, p, thr=0.5):
 
 
 def clean_text(t):
-    """Streaming speech-to-text gives no reliable punctuation, and a full stop would hand over the answer."""
+    """Streaming speech-to-text gives no reliable punctuation, and a full stop would hand over the answer.
+    Whisper also loops on audio cut mid-word; a phrase said three or more times in a row is kept once."""
     t = "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in (t or ""))
-    return " ".join(t.split())
+    w, k = t.split(), 0
+    while k < len(w):
+        for n in range(1, 9):
+            r = 1
+            while w[k + r * n: k + (r + 1) * n] == w[k: k + n] and len(w[k: k + n]) == n:
+                r += 1
+            if r >= 3:
+                del w[k + n: k + r * n]
+                while w[k + n:] and len(w[k + n:]) < n and w[k: k + len(w[k + n:])] == w[k + n:]:
+                    del w[k + n:]                                # a loop cut off part-way by the length limit
+                break
+        k += 1
+    return " ".join(w)
 
 
 class HashTokenizer:

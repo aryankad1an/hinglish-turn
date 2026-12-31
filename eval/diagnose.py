@@ -5,10 +5,10 @@
 3. Does the result on calls depend on how the labels or clips were cut?
 """
 import argparse, os, sys, unicodedata
-import numpy as np, pandas as pd, torch
+import numpy as np, torch
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), p) for p in ("../train", "../data", ".")]
 from common import Clips, LogMel, quick_metrics
-from baselines import smart_turn, session
+from baselines import session
 from sklearn.metrics import roc_auc_score
 
 

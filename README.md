@@ -63,6 +63,7 @@ python tests/test_trim.py      # silence trimming and thresholds
 python tests/test_calls.py     # labelling of two-channel calls
 python tests/test_eval.py      # metrics against scikit-learn
 python tests/test_precision.py # features under mixed precision
+python tests/test_text.py      # transcript cleaning
 MODEL_DIR=serve/model python tests/test_server.py     # streaming server
 MODEL_DIR=serve/model python tests/test_videosdk.py   # inside the VideoSDK SDK
 ```
