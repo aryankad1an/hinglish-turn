@@ -19,7 +19,7 @@ If the transcript is late or missing, a learned vector takes its place, so the m
 ## What it learns from
 
 - About 24,000 Hindi and English clips from Smart Turn v3.2. All of the Hindi ones are synthetic.
-- Real two-channel calls in English, Russian, Vietnamese, Indonesian and Italian, labelled by the same rule as the test calls. Half of every training batch is real conversation. Calls from countries that appear in the Hindi test set are left out.
+- Real two-channel calls in English, Russian, Vietnamese, Indonesian and Italian, plus one in Arabic, labelled by the same rule as the test calls. Half of every training batch is real conversation. Calls from countries that appear in the Hindi test set are left out.
 
 At run time the probability can also set how long to wait: reply at once when sure, wait longer when unsure.
 
@@ -88,6 +88,6 @@ They use `espeak-ng` to make speech.
 ## Data and credits
 
 - [Smart Turn v3.2 data](https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train), Pipecat and contributors, CC BY 4.0
-- [Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample), DataHive, CC BY 4.0, and its [English](https://huggingface.co/datasets/datahiveai/english-conversations-sample), [US English](https://huggingface.co/datasets/datahiveai/en-us-conversations-sample), [Russian](https://huggingface.co/datasets/datahiveai/russian-conversations-sample), [Vietnamese](https://huggingface.co/datasets/datahiveai/vietnamese-conversations-sample), [Indonesian](https://huggingface.co/datasets/datahiveai/indonesian-conversations-sample) and [Italian](https://huggingface.co/datasets/datahiveai/italian-conversations-sample) samples
+- [Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample), DataHive, CC BY 4.0, and its [English](https://huggingface.co/datasets/datahiveai/english-conversations-sample), [US English](https://huggingface.co/datasets/datahiveai/en-us-conversations-sample), [Russian](https://huggingface.co/datasets/datahiveai/russian-conversations-sample), [Vietnamese](https://huggingface.co/datasets/datahiveai/vietnamese-conversations-sample), [Indonesian](https://huggingface.co/datasets/datahiveai/indonesian-conversations-sample), [Italian](https://huggingface.co/datasets/datahiveai/italian-conversations-sample) and [Arabic](https://huggingface.co/datasets/datahiveai/arabic-conversations-sample) samples
 - [Whisper](https://github.com/openai/whisper), [DistilBERT multilingual](https://huggingface.co/distilbert/distilbert-base-multilingual-cased), [Silero VAD](https://github.com/snakers4/silero-vad)
 - Baselines: [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), [Namo v1 Hindi](https://huggingface.co/videosdk-live/Namo-Turn-Detector-v1-Hindi)
