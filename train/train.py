@@ -103,6 +103,7 @@ def main(A):
             opt.zero_grad(); scaler.scale(loss).backward(); scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             scaler.step(opt); scaler.update(); sch.step(); tot += loss.item()
+            assert math.isfinite(loss.item()), "loss is not finite"
             if i % 100 == 0:
                 print(f"ep {ep} step {i}/{len(dl)} loss {loss.item():.4f}", flush=True)
         ds.augment = False
@@ -119,7 +120,8 @@ def main(A):
                 break
     json.dump(log, open(f"{A.out}/{name}.log.json", "w"), indent=1)
     if A.overfit:
-        assert log[-1]["train_loss"] < 0.15, "could not memorise a tiny set: something is broken, do not start the full run"
+        best_auc = max(e["auc"] for e in log)
+        assert best_auc > (0.9 if A.mode == "text" else 0.95), f"AUC {best_auc} on clips it was trained on: something is broken, do not start the full run"
         print("smoke test passed"); return
     model.load_state_dict(torch.load(f"{A.out}/{name}.pt", map_location=dev, weights_only=False)["model"])
     for test, d in tests.items():

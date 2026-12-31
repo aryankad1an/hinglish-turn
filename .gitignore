@@ -1,3 +1,6 @@
 __pycache__/
 *.npy
 *.pt
+runs/
+serve/model/
+serve/static/clips/

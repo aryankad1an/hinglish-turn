@@ -12,7 +12,7 @@ from common import Clips, SR
 def load_asr(name, dev):
     from transformers import WhisperProcessor, WhisperForConditionalGeneration
     pr = WhisperProcessor.from_pretrained(name)
-    m = WhisperForConditionalGeneration.from_pretrained(name, torch_dtype=torch.float16 if dev != "cpu" else torch.float32).to(dev).eval()
+    m = WhisperForConditionalGeneration.from_pretrained(name).to(dev, torch.float16 if dev != "cpu" else torch.float32).eval()
 
     def run(xs, lang):
         f = pr(xs, sampling_rate=SR, return_tensors="pt").input_features.to(dev, m.dtype)
@@ -23,7 +23,7 @@ def load_asr(name, dev):
 
 
 def transcribe(folder, asr, bs, shard=(0, 1)):
-    ds = Clips(folder); ds.trim = True
+    ds = Clips(folder, with_text=False); ds.trim = True       # the other GPU may have written its half already
     todo, out = np.arange(len(ds))[shard[0]::shard[1]], {}
     for lang, code in (("hin", "hi"), ("eng", "en")):
         idx = [i for i in todo if ds.meta.language[i] == lang and ds.meta.speech_end[i] >= 0]      # no speech found: leave empty

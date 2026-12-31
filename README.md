@@ -1,16 +1,83 @@
 # Hinglish end-of-turn detector
 
-At each pause, decides whether a Hindi-English speaker has finished or is still thinking.
+When a caller pauses, decides whether they have finished or are still thinking. It uses both the sound and the words, targets Hindi and Hindi-English speech, and runs on a CPU without calling any outside service.
 
-Status: audio-only stage. No model has been trained on real data yet, so there are no results to report.
+**Status:** the full pipeline is built and tested on synthesised speech. The model has not been trained on real data yet, so there are no accuracy figures here. They will come from `runs/report_calls_equal/results.md`.
 
-1. `python data/prepare.py --out data/train` streams [Smart Turn v3.2](https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train) (CC BY 4.0) and keeps Hindi plus 12,000 English clips.
-2. `python data/prepare.py --repo pipecat-ai/smart-turn-data-v3.2-test --caps '{"hin":1000000,"eng":1000000}' --out data/test`
-3. `cd train && python train_audio.py --train ../data/train --test ../data/test --overfit 200 --epochs 30` must reach near-zero loss.
-4. `python train_audio.py --train ../data/train --test ../data/test` trains the model and scores Smart Turn v3.2 on the same clips.
+## How it works
 
-5. Real-speech test set: download [DataHive Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample) (CC BY 4.0, 22 calls, one channel per speaker), then `python data/cut_calls.py --calls <folder>/preview --out data/calls`. Labels come from who speaks next. Check the 100 exported clips by ear before trusting them.
+| Stage | What happens |
+| --- | --- |
+| Pause | Silero VAD reports 200 ms of silence |
+| Audio branch | Last 8 s as a log-mel, Whisper Tiny encoder, attention pooling |
+| Text branch | Transcript so far, multilingual DistilBERT |
+| Fusion | A learned gate weighs the two; a small classifier gives the probability |
+| Fallback | If the model says "still going", the turn ends anyway after 1.5 s of silence |
 
-Results are reported on the clips as published, and again with every clip cut to 200 ms of trailing silence, so silence length cannot give away the label. The source data has no speaker ids, so validation speakers may overlap with training speakers.
+If the transcript is late or missing, a learned vector takes its place, so the model still works on sound alone.
 
-Tests: `python tests/test_trim.py`. `tests/make_fake.py` creates synthetic shards in the real schema for a dry run.
+## What makes the test fair
+
+- **Real calls.** The headline test uses 22 unscripted Hindi phone calls with one channel per speaker. Labels come from who speaks next, and 100 are checked by ear.
+- **No silence shortcut.** Every clip is cut to 200 ms of trailing silence. Otherwise a model can score well by learning how long the silence is.
+- **Same clips, same transcripts** for every system, including Smart Turn v3.2 and Namo v1 Hindi.
+- **Thresholds** come from separate calls. Intervals resample whole calls.
+
+## Reproduce
+
+Run the four notebooks on Kaggle's free tier, in order, each with **Save & Run All**. Add the earlier outputs as inputs.
+
+| Notebook | Hardware | Makes |
+| --- | --- | --- |
+| `01_prepare_data` | CPU | Hindi and English clips from Smart Turn v3.2 |
+| `02_calls_and_transcripts` | GPU | Test clips from real calls, transcripts for everything |
+| `03_train` | GPU | Audio, text and fused models, and the version adapted to calls |
+| `04_evaluate` | CPU | Exported model, published baselines, results tables, chart |
+
+Or run the scripts directly; each starts with a usage note.
+
+## Run the demo
+
+```sh
+pip install -r requirements.txt
+# put the `model` folder from notebook 4 in serve/model
+uvicorn serve.app:app --port 8000
+```
+
+Or `docker build -f serve/Dockerfile -t hinglish-turn . && docker run -p 8000:8000 hinglish-turn`. Browsers allow the microphone only on `localhost` or https. `/healthz` and `/metrics` are available for monitoring.
+
+## Use it in a VideoSDK agent
+
+```python
+from integrations.videosdk_turn import HinglishTurnDetector
+pipeline = Pipeline(stt=..., llm=..., tts=..., vad=..., turn_detector=HinglishTurnDetector("serve/model"))
+```
+
+The SDK feeds audio frames and the transcript to the detector. Checked against `videosdk-agents` 1.0.30.
+
+## Tests
+
+```sh
+python tests/test_trim.py      # silence trimming and thresholds
+python tests/test_calls.py     # labelling of two-channel calls
+python tests/test_eval.py      # metrics against scikit-learn
+python tests/test_precision.py # features under mixed precision
+MODEL_DIR=serve/model python tests/test_server.py     # streaming server
+MODEL_DIR=serve/model python tests/test_videosdk.py   # inside the VideoSDK SDK
+```
+
+They use `espeak-ng` to make speech.
+
+## Limits
+
+- Tested on Hindi calls. How much English they contain is not documented, so results may not carry over to heavily mixed speech.
+- The source training data has no speaker ids, so validation speakers can overlap with training speakers. Results are reported only on separate test sets.
+- Timing-based labels are an approximation: someone who takes over the floor may have interrupted.
+- The live demo uses the browser's speech recognition for text; training used Whisper large-v3-turbo.
+
+## Data and credits
+
+- [Smart Turn v3.2 data](https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train), Pipecat and contributors, CC BY 4.0
+- [Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample), DataHive, CC BY 4.0
+- [Whisper](https://github.com/openai/whisper), [DistilBERT multilingual](https://huggingface.co/distilbert/distilbert-base-multilingual-cased), [Silero VAD](https://github.com/snakers4/silero-vad)
+- Baselines: [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), [Namo v1 Hindi](https://huggingface.co/videosdk-live/Namo-Turn-Detector-v1-Hindi)

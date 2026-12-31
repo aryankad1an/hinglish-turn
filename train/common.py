@@ -8,7 +8,7 @@ SR, N, TAIL = 16000, 8 * 16000, 3200          # TAIL = 200 ms of trailing silenc
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, folder):
+    def __init__(self, folder, with_text=True):
         self.audio, metas = [], []
         for k, m in enumerate(sorted(glob.glob(f"{folder}/meta_*.parquet"))):
             d = pd.read_parquet(m)
@@ -18,7 +18,7 @@ class Clips(torch.utils.data.Dataset):
         self.meta = pd.concat(metas, ignore_index=True)
         self.trim, self.augment, self.offset = True, False, 0
         self.meta["text"] = ""
-        t = sorted(glob.glob(f"{folder}/text*.parquet"))
+        t = sorted(glob.glob(f"{folder}/text*.parquet")) if with_text else []
         self.has_text = bool(t)
         if t:
             t = pd.concat(map(pd.read_parquet, t)).drop_duplicates("id").set_index("id").text
@@ -77,6 +77,10 @@ class LogMel(torch.nn.Module):
 
     @torch.no_grad()
     def forward(self, x):
+        with torch.autocast(x.device.type, enabled=False):       # half precision would turn quiet bins into log(0)
+            return self.compute(x.float())
+
+    def compute(self, x):
         x = (x - x.mean(1, keepdim=True)) / torch.sqrt(x.var(1, keepdim=True, unbiased=False) + 1e-7)
         s = torch.stft(x, 400, 160, window=self.win, return_complex=True)[..., :-1].abs() ** 2
         m = torch.clamp(self.fb @ s, min=1e-10).log10()

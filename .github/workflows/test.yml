@@ -1,0 +1,20 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: requirements.txt}
+      - run: sudo apt-get update -q && sudo apt-get install -yq espeak-ng
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements.txt
+      - run: python tests/test_trim.py && python tests/test_calls.py && python tests/test_eval.py && python tests/test_precision.py
+      - name: untrained model through export and the live server
+        run: |
+          python tests/make_untrained.py /tmp/m
+          MODEL_DIR=/tmp/m python tests/test_server.py
+      - name: notebooks match the scripts
+        run: python tests/build_notebooks.py && git diff --exit-code notebooks

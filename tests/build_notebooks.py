@@ -13,7 +13,7 @@ def nb(name, cells, gpu):
 
 
 def files(*fs):
-    mk = f"import os\nfor d in ('data', 'train', 'eval', 'serve'):\n    os.makedirs(f'{R}/{{d}}', exist_ok=True)"
+    mk = f"import os\nfor d in ('data', 'train', 'eval', 'serve', 'tests'):\n    os.makedirs(f'{R}/{{d}}', exist_ok=True)"
     return [("code", mk)] + [("code", f"%%writefile {R}/{f}\n" + open(f).read()) for f in fs]
 
 
@@ -78,31 +78,42 @@ for s in ('train', 'test', 'calls'):
     ("code", f"shutil.make_archive('{W}/check', 'zip', '{W}/calls/check')"),
 ], True)
 
-nb("03_train_and_evaluate", [
-    ("markdown", "# 3. Train and evaluate\nGPU T4 x2, internet on. Add the outputs of notebooks 1 and 2 as inputs. Save & Run All."),
+nb("03_train", [
+    ("markdown", "# 3. Train\nGPU T4 x2, internet on. Add the outputs of notebooks 1 and 2 as inputs. Save & Run All."),
     ("code", "!pip install -q silero-vad onnxruntime"),
-    *files("train/common.py", "train/model.py", "train/train.py", "train/adapt.py", "eval/baselines.py", "eval/evaluate.py", "serve/runtime.py", "serve/export.py"),
+    *files("train/common.py", "train/model.py", "train/train.py", "train/adapt.py", "tests/test_precision.py"),
     ("code", GO), ("code", LINK),
     ("code", f"""X = os.environ.get('EXTRA', '')            # only used for dry runs
 C = f'--train {{D}}/train --tests std={{D}}/test calls={{D}}/calls --out {W}/runs {{X}}'
 assert all(glob.glob(f'{{D}}/{{s}}/text*') for s in ('train', 'test', 'calls')), 'add the output of notebook 2'"""),
     ("markdown", "Smoke test: each model must be able to memorise 200 clips."),
     ("code", """if not X:
+    run('python tests/test_precision.py')
     for m in ('audio', 'text', 'fused'):
-        run(f'python train/train.py --mode {m} --overfit 200 --epochs 30 --train {D}/train --tests std={D}/test --out /tmp/smoke')"""),
+        run(f'python train/train.py --mode {m} --overfit 200 --epochs 30 --lr 1e-4 --train {D}/train --tests std={D}/test --out /tmp/smoke')"""),
     ("code", "run(f'python train/train.py --mode audio {C}')\nrun(f'python train/train.py --mode text {C}')"),
     ("code", f"for s in (0, 1, 2):\n    run(f'python train/train.py --mode fused --seed {{s}} --init {W}/runs/audio_s0.pt {W}/runs/text_s0.pt {{C}}')"),
     ("markdown", "Adapt to real calls, always testing on calls the model has not heard."),
     ("code", f"""run(f"python train/adapt.py --ckpt {W}/runs/fused_s0.pt --train {{D}}/train --calls {{D}}/calls --out {W}/runs {{X.replace('--random_init', '')}}")"""),
-    ("markdown", "Export, then score published models and our INT8 file on the same clips."),
-    ("code", f"""run('python serve/export.py --ckpt {W}/runs/fused_s0.pt --out {W}/model')
-B, ri = os.environ.get('BASE', ''), '--random_init' if '--random_init' in X else ''
-run(f'python eval/baselines.py --tests std={{D}}/test calls={{D}}/calls --out {W}/runs --onnx fused-int8={W}/model/model_int8.onnx {{ri}} {{B}}')"""),
+], True)
+
+nb("04_evaluate", [
+    ("markdown", "# 4. Export and evaluate\nCPU only, internet on. Add the outputs of notebooks 1, 2 and 3 as inputs. Save & Run All.\n\nNo GPU, so it can be repeated freely."),
+    ("code", "!pip install -q silero-vad onnxruntime onnx"),
+    *files("train/common.py", "train/model.py", "train/train.py", "eval/baselines.py", "eval/evaluate.py", "serve/runtime.py", "serve/export.py"),
+    ("code", GO), ("code", LINK),
+    ("code", f"""import shutil
+src = os.path.dirname(glob.glob('/kaggle/input/**/runs/fused_s0.pt', recursive=True)[0])
+shutil.copytree(f'{{src}}/scores', '{W}/runs/scores', dirs_exist_ok=True)
+run(f'python serve/export.py --ckpt {{src}}/fused_s0.pt --out {W}/model')"""),
+    ("markdown", "Score the published models and our INT8 file on the same clips."),
+    ("code", f"""B, ri = os.environ.get('BASE', ''), '--random_init' if 'random_init' in os.environ.get('EXTRA', '') else ''
+run(f'python eval/baselines.py --tests calls={{D}}/calls std={{D}}/test --out {W}/runs --onnx fused-int8={W}/model/model_int8.onnx {{ri}} {{B}}')"""),
     ("code", f"""import json
 from IPython.display import Image, Markdown, display
 lat = json.load(open('{W}/model/export_report.json'))['model_int8.onnx']['p50_ms']
-for test, view in (('calls', 'equal'), ('std', 'equal'), ('std', 'raw')):
-    run(f'python eval/evaluate.py --runs {W}/runs --test {{test}} --view {{view}} --folder {{D}}/{{test}} --latency {{lat}}')
+for test, folder, view in (('calls', 'calls', 'equal'), ('std', 'test', 'equal'), ('std', 'test', 'raw')):
+    run(f'python eval/evaluate.py --runs {W}/runs --test {{test}} --view {{view}} --folder {{D}}/{{folder}} --latency {{lat}}')
     display(Markdown(open(f'{W}/runs/report_{{test}}_{{view}}/results.md').read()))
 display(Image('{W}/runs/report_calls_equal/delay_vs_interruptions.png'))"""),
-], True)
+], False)
