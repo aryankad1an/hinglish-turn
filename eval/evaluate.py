@@ -16,7 +16,8 @@ FILLERS = set("अं अम उम हम्म आह मतलब वो um u
 NAMES = {"smart-turn-v3.2": "Smart Turn v3.2 (audio)", "namo-v1-hindi": "Namo v1 Hindi (text)", "namo-v1-hindi-punct": "Namo v1 Hindi (text, punctuation kept)",
          "audio": "Ours, audio only", "text": "Ours, text only", "fused": "Ours, fused", "fused-no-text": "Ours, fused, transcript missing",
          "fused-adapted": "Ours, fused, adapted to calls", "fused-int8": "Ours, fused, INT8", "audio-base": "Ours, audio only, Whisper Base", "audio-synth": "Ours, audio only, no real calls in training",
-         "text-synth": "Ours, text only, no real calls in training", "fused-synth": "Ours, fused, no real calls in training"}
+         "text-synth": "Ours, text only, no real calls in training", "fused-synth": "Ours, fused, no real calls in training",
+         "fused-synth-no-text": "Ours, fused, no real calls in training, transcript missing"}
 
 
 def auc(y, p, w):
@@ -71,7 +72,7 @@ def load(A):
 def more_tables(m, y, gap, call, S, A):
     """Waiting time by confidence, and whether the ranking survives stricter labels. First seed of each system."""
     one = {re.sub(r"_s\d+$", "", k): S[k] for k in sorted(S, reverse=True)}
-    one = {k: one[k] for k in NAMES if k in one and k not in ("namo-v1-hindi-punct", "fused-no-text")}
+    one = {k: one[k] for k in NAMES if k in one and k != "namo-v1-hindi-punct" and not k.endswith("no-text")}
     wait = {k: {t: policy.compare(p, y, gap, call, A.latency, t, A.boot) for t in (800, 1200)} for k, p in one.items()}
     L = ["", "## Waiting longer when unsure", "", "The probability sets how long to wait. Waits for each call were chosen on the other calls. "
          "Each row is compared with the plain silence timer that interrupts equally often on the same clips.", "",
