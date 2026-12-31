@@ -10,7 +10,8 @@ from common import Clips, SR
 
 
 def load_asr(name, dev):
-    from transformers import WhisperProcessor, WhisperForConditionalGeneration
+    from transformers import WhisperProcessor, WhisperForConditionalGeneration, logging
+    logging.set_verbosity_error()
     pr = WhisperProcessor.from_pretrained(name)
     m = WhisperForConditionalGeneration.from_pretrained(name).to(dev, torch.float16 if dev != "cpu" else torch.float32).eval()
 
