@@ -9,7 +9,7 @@ json.dump(nb([
  ("markdown", "# 1. Prepare data\nCPU only, internet on. Then use **Save Version > Save & Run All**, so the output can feed notebook 2."),
  ("code", "!pip install -q silero-vad"),
  wf(f"{W}/prepare.py", "data/prepare.py"),
- ("code", f"!python {W}/prepare.py --repo pipecat-ai/smart-turn-data-v3.2-test --caps '{{\"hin\": 1000000, \"eng\": 1000000}}' --out {W}/test"),
+ ("code", f"caps = '{{\"hin\": 1000000, \"eng\": 1000000}}'\n!python {W}/prepare.py --repo pipecat-ai/smart-turn-data-v3.2-test --caps '{{caps}}' --out {W}/test"),
  ("code", f"!python {W}/prepare.py --out {W}/train"),
  ("code", f"import glob, pandas as pd\nfor s in ('train', 'test'):\n    m = pd.concat(map(pd.read_parquet, glob.glob(f'{W}/{{s}}/meta_*.parquet')))\n    print(s, len(m), 'no speech found:', round((m.speech_end < 0).mean(), 4))\n    print(m.groupby(['language', 'endpoint_bool', 'synthetic'], dropna=False).size())\n!du -sh {W}/train {W}/test"),
 ], False), open("notebooks/01_prepare_data.ipynb", "w"), indent=1)
