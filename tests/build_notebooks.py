@@ -39,7 +39,7 @@ def run(cmd):
 
 nb("01_prepare_data", [
     ("markdown", "# 1. Prepare data\nCPU only, internet on. **Save Version > Save & Run All**, so the output can feed the next notebook."),
-    ("code", "!pip install -q silero-vad"), *files("data/prepare.py"), ("code", GO),
+    ("code", "!pip install -q silero-vad onnxruntime"), *files("data/prepare.py"), ("code", GO),
     ("code", f"""caps = '{{"hin": 1000000, "eng": 1000000}}'
 run(f"python data/prepare.py --repo pipecat-ai/smart-turn-data-v3.2-test --caps '{{caps}}' --out {W}/test")
 run('python data/prepare.py --out {W}/train')"""),
@@ -53,7 +53,7 @@ for s in ('train', 'test'):
 
 nb("02_calls_and_transcripts", [
     ("markdown", "# 2. Real calls and transcripts\nGPU T4 x2, internet on. Add the output of notebook 1 as input. Save & Run All."),
-    ("code", "!pip install -q silero-vad"), *files("data/cut_calls.py", "data/check.html", "data/transcribe.py", "train/common.py"), ("code", GO), ("code", LINK),
+    ("code", "!pip install -q silero-vad onnxruntime"), *files("data/cut_calls.py", "data/check.html", "data/transcribe.py", "train/common.py"), ("code", GO), ("code", LINK),
     ("code", f"""import shutil
 from huggingface_hub import snapshot_download
 calls = snapshot_download('datahiveai/hindi-conversations-sample', repo_type='dataset', allow_patterns='preview/*.mp3')
