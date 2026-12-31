@@ -25,14 +25,15 @@ If the transcript is late or missing, a learned vector takes its place, so the m
 
 ## Reproduce
 
-Run the four notebooks on Kaggle's free tier, in order, each with **Save & Run All**. Add the earlier outputs as inputs.
+Run the notebooks on Kaggle's free tier with **Save & Run All**. Each clones this repo.
 
-| Notebook | Hardware | Makes |
-| --- | --- | --- |
-| `01_prepare_data` | CPU | Hindi and English clips from Smart Turn v3.2 |
-| `02_calls_and_transcripts` | GPU | Test clips from real calls, transcripts for everything |
-| `03_train` | GPU | Audio, text and fused models, and the version adapted to calls |
-| `04_evaluate` | CPU | Exported model, published baselines, results tables, chart |
+| Notebook | Hardware | Needs | Makes |
+| --- | --- | --- | --- |
+| `01_prepare_data` | CPU | | Hindi and English clips from Smart Turn v3.2 |
+| `02_calls_and_baselines` | GPU | | Test clips from real calls, and how published models score on them |
+| `03_transcripts` | GPU | 1 | Transcripts for training and standard test clips |
+| `04_train` | GPU | 1, 2, 3 | Audio, text and fused models, and the version adapted to calls |
+| `05_evaluate` | CPU | 1 to 4 | Exported model, results tables, chart |
 
 Or run the scripts directly; each starts with a usage note.
 
@@ -40,7 +41,7 @@ Or run the scripts directly; each starts with a usage note.
 
 ```sh
 pip install -r requirements.txt
-# put the `model` folder from notebook 4 in serve/model
+# put the `model` folder from notebook 5 in serve/model
 uvicorn serve.app:app --port 8000
 ```
 
