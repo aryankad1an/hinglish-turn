@@ -122,3 +122,8 @@ for test, folder, view in (('calls', 'calls', 'equal'), ('std', 'test', 'equal')
     display(Markdown(open(f'{W}/runs/report_{{test}}_{{view}}/results.md').read()))
 display(Image('{W}/runs/report_calls_equal/delay_vs_interruptions.png'))"""),
 ], False)
+
+nb("06_checks", [
+    ("markdown", "# Checks: are the results on calls real, or a mistake of ours?\nGPU T4 x2, internet on. Add the outputs of notebooks 1 and 2 as inputs."),
+    ("code", SETUP), ("code", LINK), ("code", "run(f'python eval/diagnose.py --std {D}/test --calls {D}/calls')"),
+], True)
