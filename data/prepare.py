@@ -1,7 +1,7 @@
 """Stream Smart Turn v3.2, keep Hindi + English, save the last 8 s of each clip.
 
 Each source file is downloaded, filtered and deleted, so 41 GB never sits on disk.
-Audio is stored untrimmed, plus `speech_end`: the sample where speech stops.
+Audio is stored untrimmed, plus speech_end: the sample where speech stops.
 Training can then cut every clip to the same trailing silence.
 """
 import argparse, io, json, math, os
