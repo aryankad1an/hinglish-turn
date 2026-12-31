@@ -1,0 +1,90 @@
+"""Turn two-channel phone calls into labelled end-of-turn clips, using who speaks next.
+
+Each speaker is on their own channel, so the label comes from timing, not from a guess about the words:
+  COMPLETE  the speaker stops and the other person takes over with at least 1 s of speech
+  HOLD      the speaker stops for 200 ms to 3 s, then carries on while the other person stays silent
+  dropped   overlap, short acknowledgements ("haan", "hmm"), long silences, anything unclear
+Output has the same layout as prepare.py, so train_audio.py can score it directly.
+"""
+import argparse, glob, math, os
+import numpy as np, pandas as pd, soundfile as sf
+from scipy.signal import resample_poly
+
+SR, N, TAIL = 16000, 8 * 16000, 3200
+MAX_HOLD, MAX_REPLY, MIN_TAKEOVER, MIN_TURN = 3.0, 2.0, 1.0, 1.0
+
+
+def load(path):
+    x, sr = sf.read(path, dtype="float32", always_2d=True)
+    assert x.shape[1] == 2, f"{path}: need two channels"
+    g = math.gcd(sr, SR)
+    return [resample_poly(x[:, c], SR // g, sr // g).astype(np.float32) for c in (0, 1)]
+
+
+def segments(x, vad):
+    import torch
+    from silero_vad import get_speech_timestamps
+    ts = get_speech_timestamps(torch.from_numpy(x), vad, sampling_rate=SR, min_silence_duration_ms=200,
+                               min_speech_duration_ms=150, speech_pad_ms=0)
+    return [(t["start"] / SR, t["end"] / SR) for t in ts]
+
+
+def label(a, b):
+    """a, b: speech segments of the speaker and the other person. Yields (pause start, turn start, label, gap)."""
+    big = [s for s in b if s[1] - s[0] >= MIN_TAKEOVER]
+    for i, (s, e) in enumerate(a):
+        if any(bs < e + 0.05 and be > e - 0.3 for bs, be in b):            # other person is talking over the ending
+            continue
+        prev = max([be for bs, be in big if be <= e], default=0.0)         # the turn began after their last real turn
+        turn = [x for x in a[: i + 1] if x[0] >= prev - 0.5]
+        if not turn or sum(q - p for p, q in turn) < MIN_TURN:
+            continue
+        na = a[i + 1][0] if i + 1 < len(a) else math.inf
+        nxt = next((x for x in b if x[0] >= e), (math.inf, math.inf))
+        if na < nxt[0] and 0.2 <= na - e <= MAX_HOLD:
+            yield e, turn[0][0], False, na - e
+        elif nxt[0] < na and nxt[0] - e <= MAX_REPLY:
+            spoken = sum(max(0.0, min(be, na) - bs) for bs, be in b if e <= bs < na)
+            if spoken >= MIN_TAKEOVER:
+                yield e, turn[0][0], True, nxt[0] - e
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--calls", required=True, help="folder with two-channel audio files")
+    p.add_argument("--out", required=True)
+    p.add_argument("--per_speaker", type=int, default=30, help="max clips per speaker per label, so nobody dominates")
+    p.add_argument("--dataset", default="datahive")
+    p.add_argument("--check", type=int, default=100, help="clips to export for checking by ear")
+    a = p.parse_args()
+    from silero_vad import load_silero_vad
+    vad, rng, audio, rows = load_silero_vad(onnx=True), np.random.default_rng(0), [], []
+    for f in sorted(q for q in glob.glob(f"{a.calls}/*") if q.lower().endswith((".mp3", ".wav", ".flac", ".ogg"))):
+        ch = load(f)
+        seg = [segments(x, vad) for x in ch]
+        name = os.path.splitext(os.path.basename(f))[0]
+        for c in (0, 1):
+            ev = list(label(seg[c], seg[1 - c]))
+            for y in (False, True):
+                e = [v for v in ev if v[2] == y]
+                for k in sorted(rng.permutation(len(e))[: a.per_speaker]):
+                    end, start, _, gap = e[k]
+                    j = int(end * SR) + TAIL
+                    x = ch[c][max(0, int(start * SR), j - N): j]
+                    audio.append((np.pad(x, (N - len(x), 0)).clip(-1, 1) * 32767).astype(np.int16))
+                    rows.append(dict(id=f"{name}_{'LR'[c]}_{end:.2f}", language="hin", endpoint_bool=y, midfiller=None, endfiller=None,
+                                     synthetic=False, dataset=a.dataset, n=len(x), speech_end=N - TAIL, call=name,
+                                     speaker=f"{name}_{'LR'[c]}", pause_s=round(end, 2), gap_ms=round(gap * 1000)))
+        print(name, "clips so far", len(rows), flush=True)
+    os.makedirs(f"{a.out}/check", exist_ok=True)
+    d = pd.DataFrame(rows)
+    np.save(f"{a.out}/audio_000.npy", np.stack(audio)); d.to_parquet(f"{a.out}/meta_000.parquet")
+    pick = rng.permutation(len(d))[: a.check]
+    for i in pick:
+        sf.write(f"{a.out}/check/{d.id[i]}.wav", audio[i][N - d.n[i]:], SR)
+    d.iloc[pick][["id", "call", "pause_s"]].assign(your_label="").to_csv(f"{a.out}/check/labels.csv", index=False)   # blind
+    print(d.groupby("endpoint_bool").agg(clips=("id", "size"), speakers=("speaker", "nunique"), gap_ms=("gap_ms", "median")))
+
+
+if __name__ == "__main__":
+    main()
