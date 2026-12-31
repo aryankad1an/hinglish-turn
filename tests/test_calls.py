@@ -3,9 +3,9 @@ sys.path.insert(0, "data")
 from cut_calls import label
 # hand-made timeline: A pauses 0.6 s and continues, then B takes over; B says a short "haan" which must not count
 A = [(0, 2), (2.6, 4), (9, 11), (12.5, 14)]; B = [(4.4, 8.5), (11.2, 11.5)]
-got = [(round(e, 1), y) for e, _, y, _ in label(A, B)]
+got = [(round(e, 1), y) for e, _, y, *_ in label(A, B)]
 assert got == [(2, False), (4, True)], got
-assert [(round(e, 1), y) for e, _, y, _ in label(B, A)] == [(8.5, True)]
+assert [(round(e, 1), y) for e, _, y, *_ in label(B, A)] == [(8.5, True)]
 # real speech through the whole script
 SR = 16000
 def say(t, v):

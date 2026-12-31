@@ -6,6 +6,8 @@ Intervals resample whole calls, because clips from one call are not independent.
 """
 import argparse, glob, json, os, re, sys, zlib
 import numpy as np, pandas as pd
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import policy
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "../train"))
 
 PAUSE, TIMEOUT, FCR = 200, 1500, 0.05
@@ -13,7 +15,8 @@ JOINERS = set("और लेकिन क्योंकि कि तो मत
 FILLERS = set("अं अम उम हम्म आह मतलब वो um uh hmm like".split())
 NAMES = {"smart-turn-v3.2": "Smart Turn v3.2 (audio)", "namo-v1-hindi": "Namo v1 Hindi (text)", "namo-v1-hindi-punct": "Namo v1 Hindi (text, punctuation kept)",
          "audio": "Ours, audio only", "text": "Ours, text only", "fused": "Ours, fused", "fused-no-text": "Ours, fused, transcript missing",
-         "fused-adapted": "Ours, fused, adapted to calls", "fused-int8": "Ours, fused, INT8"}
+         "fused-adapted": "Ours, fused, adapted to calls", "fused-int8": "Ours, fused, INT8", "audio-base": "Ours, audio only, Whisper Base", "audio-synth": "Ours, audio only, no real calls in training",
+         "text-synth": "Ours, text only, no real calls in training", "fused-synth": "Ours, fused, no real calls in training"}
 
 
 def auc(y, p, w):
@@ -65,8 +68,36 @@ def load(A):
     return m, S
 
 
+def more_tables(m, y, gap, call, S, A):
+    """Waiting time by confidence, and whether the ranking survives stricter labels. First seed of each system."""
+    one = {re.sub(r"_s\d+$", "", k): S[k] for k in sorted(S, reverse=True)}
+    one = {k: one[k] for k in NAMES if k in one and k not in ("namo-v1-hindi-punct", "fused-no-text")}
+    wait = {k: {t: policy.compare(p, y, gap, call, A.latency, t, A.boot) for t in (800, 1200)} for k, p in one.items()}
+    L = ["", "## Waiting longer when unsure", "", "The probability sets how long to wait. Waits for each call were chosen on the other calls. "
+         "Each row is compared with the plain silence timer that interrupts equally often on the same clips.", "",
+         "| System | Pauses interrupted | Mean reply delay | Timer with the same interruptions | Time saved per reply |", "| --- | --- | --- | --- | --- |"]
+    for k, v in wait.items():
+        for r in v.values():
+            L.append(f"| {NAMES[k]} | {100 * r['interruptions']:.1f}% | {r['delay_ms']:.0f} ms | {r['same_interruptions_timer_ms']:.0f} ms | {r['saved_ms']:.0f} ms [{r['saved_ms_ci'][0]:.0f}, {r['saved_ms_ci'][1]:.0f}] |")
+    labels = {}
+    if "reply_s" in m:
+        strict = np.where(y == 1, m.reply_s >= 2.0, gap <= 1000)           # they took over properly, or the speaker resumed quickly
+        if min((strict & (y == k)).sum() for k in (0, 1)) >= 10:
+            w = np.ones(len(y))
+            labels = {k: [auc(y, p, w), auc(y[strict], p[strict], w[strict])] for k, p in one.items()}
+            L += ["", "## Do doubtful labels change the result?", "", "Labels come from timing and nobody checked them by ear. This repeats the comparison on the clearest "
+                  f"{int(strict.sum())} of {len(y)} clips: the other person spoke for at least 2 s, or the speaker resumed within 1 s.", "",
+                  "| System | AUC, all clips | AUC, clearest clips |", "| --- | --- | --- |"]
+            L += [f"| {NAMES[k]} | {a:.3f} | {b:.3f} |" for k, (a, b) in labels.items()]
+    return {"waiting": wait, "labels": labels, "lines": L}
+
+
 def main(A):
     m, S = load(A)
+    if A.facts:
+        f = pd.concat(map(pd.read_parquet, glob.glob(f"{A.facts}/meta_*.parquet"))).set_index("id")
+        assert m.id.isin(f.index).all(), "--facts must come from the same calls"
+        m["reply_s"] = f.reply_s.reindex(m.id).values
     y = m.endpoint_bool.values.astype(float)
     calls = "call" in m
     grp = m.call.values if calls else m.id.values
@@ -135,6 +166,11 @@ def main(A):
                 L.append(f"- {r['system']}: AUC {a[0]:+.3f} [{a[1]:+.3f}, {a[2]:+.3f}], turns caught {100 * c[0]:+.1f} points [{100 * c[1]:+.1f}, {100 * c[2]:+.1f}]"
                          + ("" if a[1] * a[2] > 0 else " (AUC difference could be noise)"))
 
+    if calls:
+        extra = more_tables(m, y, gap, grp, S, A)
+        json.dump(extra, open(f"{d}/waiting_and_labels.json", "w"), indent=1)
+        L += extra["lines"]
+
     main_k = next((k for k in S if k.startswith(A.focus)), None)
     if main_k:
         p, t = S[main_k], thr[main_k]
@@ -155,7 +191,7 @@ def main(A):
         e = m.assign(p=p, error=np.where((y == 0) & (p >= t), "cut off a speaker", np.where((y == 1) & (p < t), "waited too long", "")), margin=np.abs(p - t))[te]
         cols = [c for c in ("id", "error", "p", "gap_ms", "text", "dataset") if c in e]
         e[e.error != ""].sort_values("margin", ascending=False)[cols].head(50).to_csv(f"{d}/errors.csv", index=False)
-        L += ["", "The 50 most confident mistakes are in errors.csv, to be listened to and sorted by cause."]
+        L += ["", "The 50 most confident mistakes are in errors.csv."]
     open(f"{d}/results.md", "w").write("\n".join(L) + "\n"); print("\n".join(L))
     if calls:
         chart(d, y[te], gap[te], {k: S[k][te] for k in S}, A)
@@ -190,5 +226,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--runs", default="runs"); p.add_argument("--test", required=True); p.add_argument("--view", default="equal")
     p.add_argument("--folder", required=True); p.add_argument("--latency", type=float, required=True, help="measured p50 inference ms, from export_report.json")
+    p.add_argument("--facts", help="folder from a newer run of data/cut_calls.py on the same calls, for the length of the reply")
     p.add_argument("--boot", type=int, default=1000); p.add_argument("--compare", default="smart-turn-v3.2"); p.add_argument("--focus", default="fused_")
     main(p.parse_args())

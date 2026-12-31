@@ -38,7 +38,8 @@ def transcribe(folder, asr, bs, shard=(0, 1)):
             out.update(zip(b, asr[lang](xs, code)))
             if k // bs % 50 == 0:
                 print(folder, lang, k, "/", len(idx), out[b[0]][:80], flush=True)
-    d = pd.DataFrame({"id": ds.meta.id[todo], "text": [out.get(i, "").strip() for i in todo]})
+    d = pd.DataFrame({"id": ds.meta.id[todo], "text": [out.get(i, "").strip() for i in todo], "language": ds.meta.language.values[todo]})
+    d = d[d.language.isin(["hin", "eng"])].drop(columns="language")
     d.to_parquet(f"{folder}/text{shard[0]}.parquet" if shard[1] > 1 else f"{folder}/text.parquet")
     print(folder, len(d), "clips, empty:", round((d.text == "").mean(), 4))
 

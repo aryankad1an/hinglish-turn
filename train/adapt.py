@@ -15,7 +15,7 @@ from train import Scorer, save_scores
 
 def main(A):
     dev = "cuda" if torch.cuda.is_available() else "cpu"
-    base, calls, more = Clips(A.train), Clips(A.calls), Clips(A.calls_all or A.calls)       # learn from `more`, score on `calls`
+    base, calls, more = Clips(*[A.train] + ([A.real] if A.real else [])), Clips(A.calls), Clips(A.calls_all or A.calls)       # learn from `more`, score on `calls`
     names = sorted(set(calls.meta.call), key=lambda c: zlib.crc32(str(c).encode()))
     of = {c: i % A.folds for i, c in enumerate(names)}
     fold, mfold, my = calls.meta.call.map(of).values, more.meta.call.map(of).values, more.meta.endpoint_bool.values.astype(int)
@@ -57,7 +57,7 @@ def main(A):
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser()
-    q.add_argument("--ckpt", required=True); q.add_argument("--train", required=True); q.add_argument("--calls", required=True); q.add_argument("--calls_all")
+    q.add_argument("--ckpt", required=True); q.add_argument("--train", required=True); q.add_argument("--calls", required=True); q.add_argument("--calls_all"); q.add_argument("--real")
     q.add_argument("--name", default="calls"); q.add_argument("--out", default="runs"); q.add_argument("--folds", type=int, default=5)
     q.add_argument("--epochs", type=int, default=3); q.add_argument("--bs", type=int, default=32); q.add_argument("--lr", type=float, default=1e-5)
     q.add_argument("--workers", type=int, default=os.cpu_count()); q.add_argument("--seed", type=int, default=0)

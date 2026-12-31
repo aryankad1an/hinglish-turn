@@ -10,6 +10,7 @@ import argparse, json, math, os, time
 import numpy as np, torch
 from torch.utils.data import DataLoader, WeightedRandomSampler, Subset
 from common import Clips, LogMel, encode, get_tokenizer, quick_metrics, threshold_at
+import zlib
 from model import build
 
 
@@ -57,15 +58,15 @@ def silence_probe(ds):
 def main(A):
     torch.manual_seed(A.seed); np.random.seed(A.seed)
     os.makedirs(A.out, exist_ok=True)
-    dev, name = "cuda" if torch.cuda.is_available() else "cpu", f"{A.mode}_s{A.seed}"
-    model = build(A.mode, A.random_init).to(dev)
+    dev, name = "cuda" if torch.cuda.is_available() else "cpu", f"{A.mode}{A.tag}_s{A.seed}"
+    model = build(A.mode, A.random_init, A.encoder).to(dev)
     for f in A.init or []:                                       # fused: start from the two single-branch models
         sd = {k: v for k, v in torch.load(f, map_location=dev, weights_only=False)["model"].items() if not k.startswith("head.")}
         r = model.load_state_dict(sd, strict=False)
         assert not r.unexpected_keys, r.unexpected_keys
         print("loaded", len(sd), "tensors from", f)
     tok = None if A.mode == "audio" else get_tokenizer(A.random_init)
-    ds = Clips(A.train)
+    ds = Clips(*[A.train] + ([A.real] if A.real else []))
     tests = {k: Clips(v) for k, v in (t.split("=") for t in A.tests)}
     if A.mode != "audio":
         assert ds.has_text and all(t.has_text for t in tests.values()), "run data/transcribe.py first"
@@ -74,12 +75,25 @@ def main(A):
     r = np.random.default_rng(0).permutation(len(ds))
     k = max(1, int(len(ds) * 0.05))
     va, tr = r[:k], r[k:]
+    real = ds.meta.call.notna().values if A.real else np.zeros(len(ds), bool)
+    if A.real:                                                    # judge checkpoints on real calls the model has not heard
+        ok = real & (ds.meta.text.str.strip() != "").values if A.mode == "text" else real
+        names = sorted(set(ds.meta.call[ok]), key=lambda c: zlib.crc32(c.encode()))
+        held = ds.meta.call.isin(names[: max(1, len(names) // 8)]).values
+        va, tr = np.flatnonzero(held), np.array([i for i in tr if not held[i]] + [i for i in va if not real[i]])
+    if A.mode == "text":                                          # no transcripts for languages outside Hindi and English
+        ok = (ds.meta.text.str.strip() != "").values; va, tr = va[ok[va]], tr[ok[tr]]
     if A.overfit:
-        tr = va = r[: A.overfit]
+        tr = va = tr[: A.overfit]
     print(name, "train", len(tr), "val", len(va), {k: len(v) for k, v in tests.items()}, "| silence probe AUC train", silence_probe(ds), flush=True)
 
-    key = ds.meta.iloc[tr].language.astype(str) + ds.meta.iloc[tr].endpoint_bool.astype(str)
-    w = 1 / key.map(key.value_counts()).values                    # balance language x label
+    key = ds.meta.iloc[tr].language.astype(str) + ds.meta.iloc[tr].endpoint_bool.astype(str) + real[tr].astype(str)
+    w = 1 / key.map(key.value_counts()).values                    # balance language x label x real or not
+    if real[tr].any():                                            # half of every batch is real conversation
+        share = np.where(real[tr], A.real_share, 1 - A.real_share)
+        for part in (real[tr], ~real[tr]):
+            w[part] /= w[part].sum()
+        w = w * share
     dl = DataLoader(Subset(ds, tr), A.bs, sampler=WeightedRandomSampler(w, len(tr)), num_workers=A.workers, drop_last=len(tr) > A.bs,
                     pin_memory=dev == "cuda", worker_init_fn=lambda i: np.random.seed(torch.initial_seed() % 2**32))
     warmed = ("audio.", "text.") + (("attn.", "proj.") if A.init else ())
@@ -134,13 +148,15 @@ def main(A):
             print(name, test, view, quick_metrics(y, p), flush=True)
             if A.mode == "fused":                                 # what happens when the transcript is late
                 y, p, g = score(d, drop_text=True)
-                save_scores(A.out, f"fused-no-text_s{A.seed}", test, view, d, y, p, g)
+                save_scores(A.out, f"fused{A.tag}-no-text_s{A.seed}", test, view, d, y, p, g)
 
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser()
     q.add_argument("--mode", choices=["audio", "text", "fused"], required=True)
     q.add_argument("--train", required=True); q.add_argument("--tests", nargs="+", required=True, help="name=folder")
+    q.add_argument("--real", help="folder of clips cut from real calls (not the test calls)"); q.add_argument("--real_share", type=float, default=0.5)
+    q.add_argument("--encoder", default="openai/whisper-tiny"); q.add_argument("--tag", default="", help="added to the output name")
     q.add_argument("--init", nargs="*"); q.add_argument("--out", default="runs")
     q.add_argument("--epochs", type=int, default=4); q.add_argument("--bs", type=int, default=32)
     q.add_argument("--lr", type=float, default=2e-5); q.add_argument("--lr_new", type=float, default=1e-3)

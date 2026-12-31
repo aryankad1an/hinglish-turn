@@ -8,23 +8,25 @@ SR, N, TAIL = 16000, 8 * 16000, 3200          # TAIL = 200 ms of trailing silenc
 
 
 class Clips(torch.utils.data.Dataset):
-    def __init__(self, folder, with_text=True):
+    def __init__(self, *folders, with_text=True):
         self.audio, metas = [], []
-        for k, m in enumerate(sorted(glob.glob(f"{folder}/meta_*.parquet"))):
+        for m in [m for f in folders for m in sorted(glob.glob(f"{f}/meta_*.parquet"))]:
             d = pd.read_parquet(m)
-            d["part"], d["row"] = k, np.arange(len(d))
+            d["part"], d["row"] = len(self.audio), np.arange(len(d))
             metas.append(d)
             self.audio.append(np.load(m.replace("meta_", "audio_").replace(".parquet", ".npy"), mmap_mode="r"))
         self.meta = pd.concat(metas, ignore_index=True)
+        assert self.meta.id.is_unique, "two clips share an id"
         self.trim, self.augment, self.offset = True, False, 0
         self.meta["text"] = ""
-        t = sorted(glob.glob(f"{folder}/text*.parquet")) if with_text else []
+        t = [t for f in folders for t in sorted(glob.glob(f"{f}/text*.parquet"))] if with_text else []
         self.has_text = bool(t)
         if t:
             t = pd.concat(map(pd.read_parquet, t)).drop_duplicates("id").set_index("id").text
             self.meta["text"] = self.meta.id.map(t).fillna("")
-            missing = (~self.meta.id.isin(t.index)).mean()
-            assert missing < 0.01, f"{folder}: {missing:.1%} of clips have no transcript row"
+            need = self.meta.language.isin(["hin", "eng"])
+            missing = (~self.meta.id[need].isin(t.index)).mean()
+            assert missing < 0.01, f"{folders}: {missing:.1%} of Hindi and English clips have no transcript row"
 
     def __len__(self):
         return len(self.meta)

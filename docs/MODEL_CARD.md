@@ -19,12 +19,12 @@ Fill every bracket from `runs/report_calls_equal/results.md` and `model/export_r
 | Namo v1 Hindi | [ ] | [ ] |
 | This model | [ ] | [ ] |
 
-**Training data:** [N] Hindi and 12,000 English clips from Smart Turn v3.2. [If adapted: plus [N] clips from DataHive calls; the figures above are from calls held out of training.]
+**Training data:** [N] Hindi and 12,000 English clips from Smart Turn v3.2, and [N] clips from real calls in other languages (DataHive). [If adapted: plus [N] clips from DataHive calls; the figures above are from calls held out of training.]
 
 **Intended use:** deciding when a voice agent should reply, together with a voice activity detector and a silence fallback.
 
 **Not for:** judging a speaker's mood, fluency, health or honesty; languages other than Hindi and English.
 
-**Known weak spots:** [the three largest error groups from listening to errors.csv].
+**Known weak spots:** [the weakest rows of the breakdown table in results.md].
 
-**Label check:** [N] clips judged by ear, agreement [ ]%, kappa [ ].
+**Labels:** made from call timing (who speaks next), not checked by a person. On the clearest [N] clips the AUC is [ ] against [ ] on all clips.

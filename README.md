@@ -16,9 +16,16 @@ When a caller pauses, decides whether they have finished or are still thinking. 
 
 If the transcript is late or missing, a learned vector takes its place, so the model still works on sound alone.
 
+## What it learns from
+
+- About 24,000 Hindi and English clips from Smart Turn v3.2. All of the Hindi ones are synthetic.
+- Real two-channel calls in English, Russian, Vietnamese, Indonesian and Italian, labelled by the same rule as the test calls. Half of every training batch is real conversation. Calls from countries that appear in the Hindi test set are left out.
+
+At run time the probability can also set how long to wait: reply at once when sure, wait longer when unsure.
+
 ## What makes the test fair
 
-- **Real calls.** The headline test uses 22 unscripted Hindi phone calls with one channel per speaker. Labels come from who speaks next, and 100 are checked by ear.
+- **Real calls.** The headline test uses 22 unscripted Hindi phone calls with one channel per speaker. Labels come from who speaks next, by a fixed timing rule. Nobody checked them by ear, so the results are repeated on the clearest clips only.
 - **No silence shortcut.** Every clip is cut to 200 ms of trailing silence. Otherwise a model can score well by learning how long the silence is.
 - **Same clips, same transcripts** for every system, including Smart Turn v3.2 and Namo v1 Hindi.
 - **Thresholds** come from separate calls. Intervals resample whole calls.
@@ -32,8 +39,9 @@ Run the notebooks on Kaggle's free tier with **Save & Run All**. Each clones thi
 | `01_prepare_data` | CPU | | Hindi and English clips from Smart Turn v3.2 |
 | `02_calls_and_baselines` | GPU | | Test clips from real calls, and how published models score on them |
 | `03_transcripts` | GPU | 1 | Transcripts for training and standard test clips |
-| `04_train` | GPU | 1, 2, 3 | Audio, text and fused models, and the version adapted to calls |
-| `05_evaluate` | CPU | 1 to 4 | Exported model, results tables, chart |
+| `03b_real_calls` | GPU | | Real calls in other languages, to learn from |
+| `04_train` | GPU | 1, 2, 3, 3b | Audio, text and fused models, with and without real calls, and the version adapted to Hindi calls |
+| `05_evaluate` | CPU | 1, 2, 3, 4 | Exported model, results tables, chart |
 
 Or run the scripts directly; each starts with a usage note.
 
@@ -74,12 +82,12 @@ They use `espeak-ng` to make speech.
 
 - Tested on Hindi calls. How much English they contain is not documented, so results may not carry over to heavily mixed speech.
 - The source training data has no speaker ids, so validation speakers can overlap with training speakers. Results are reported only on separate test sets.
-- Timing-based labels are an approximation: someone who takes over the floor may have interrupted.
-- The live demo uses the browser's speech recognition for text; training used Whisper large-v3-turbo.
+- Timing-based labels are an approximation and were not checked by a person: someone who takes over the floor may have interrupted.
+- The live demo uses the browser's speech recognition for text; training used a Whisper model tuned on spoken Hindi (ARTPARK Vaani) for Hindi and Whisper large-v3-turbo for English.
 
 ## Data and credits
 
 - [Smart Turn v3.2 data](https://huggingface.co/datasets/pipecat-ai/smart-turn-data-v3.2-train), Pipecat and contributors, CC BY 4.0
-- [Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample), DataHive, CC BY 4.0
+- [Hindi Conversations](https://huggingface.co/datasets/datahiveai/hindi-conversations-sample), DataHive, CC BY 4.0, and its [English](https://huggingface.co/datasets/datahiveai/english-conversations-sample), [US English](https://huggingface.co/datasets/datahiveai/en-us-conversations-sample), [Russian](https://huggingface.co/datasets/datahiveai/russian-conversations-sample), [Vietnamese](https://huggingface.co/datasets/datahiveai/vietnamese-conversations-sample), [Indonesian](https://huggingface.co/datasets/datahiveai/indonesian-conversations-sample) and [Italian](https://huggingface.co/datasets/datahiveai/italian-conversations-sample) samples
 - [Whisper](https://github.com/openai/whisper), [DistilBERT multilingual](https://huggingface.co/distilbert/distilbert-base-multilingual-cased), [Silero VAD](https://github.com/snakers4/silero-vad)
 - Baselines: [Smart Turn v3.2](https://github.com/pipecat-ai/smart-turn), [Namo v1 Hindi](https://huggingface.co/videosdk-live/Namo-Turn-Detector-v1-Hindi)

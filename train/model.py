@@ -19,8 +19,9 @@ def head(d):
 
 
 class AudioTurn(nn.Module):
-    def __init__(self, audio_enc, text_enc=None, d=384):
+    def __init__(self, audio_enc, text_enc=None):
         super().__init__()
+        d = audio_enc.config.d_model
         self.audio, self.attn, self.head = trim_encoder(audio_enc), nn.Linear(d, 1), head(d)
 
     def embed(self, mel):
@@ -44,17 +45,19 @@ class TextTurn(nn.Module):
 
 
 class FusedTurn(nn.Module):
-    def __init__(self, audio_enc, text_enc, d=384, p_drop_text=0.2):
+    def __init__(self, audio_enc, text_enc, p_drop_text=0.2):
         super().__init__()
+        d = audio_enc.config.d_model
         self.audio, self.attn = trim_encoder(audio_enc), nn.Linear(d, 1)
-        self.text, self.proj = text_enc, nn.Linear(768, d)
+        self.text, self.proj = text_enc, nn.Linear(768, 384)
+        self.widen = nn.Identity() if d == 384 else nn.Linear(384, d)
         self.norm_a, self.norm_t = nn.LayerNorm(d), nn.LayerNorm(d)      # the two vectors arrive on different scales
         self.no_text = nn.Parameter(torch.zeros(d))
         self.gate, self.head, self.p = nn.Linear(2 * d, d), head(d), p_drop_text
 
     def fuse(self, mel, ids, mask, has_text):
         a = self.norm_a(AudioTurn.embed(self, mel))
-        t = self.norm_t(TextTurn.embed(self, ids, mask))
+        t = self.norm_t(self.widen(TextTurn.embed(self, ids, mask)))
         if self.training:
             has_text = has_text * (torch.rand_like(has_text) > self.p).float()
         t = has_text[:, None] * t + (1 - has_text[:, None]) * self.no_text
@@ -68,13 +71,14 @@ class FusedTurn(nn.Module):
 MODES = {"audio": AudioTurn, "text": TextTurn, "fused": FusedTurn}
 
 
-def build(mode, random_init=False):
+def build(mode, random_init=False, encoder="openai/whisper-tiny"):
     from transformers import WhisperModel, WhisperConfig, DistilBertModel, DistilBertConfig
     from transformers.models.whisper.modeling_whisper import WhisperEncoder
+    d, n, h = {"tiny": (384, 4, 6), "base": (512, 6, 8)}[encoder.split("-")[-1]]
     a = t = None
     if mode != "text":
-        a = (WhisperEncoder(WhisperConfig(d_model=384, encoder_layers=4, encoder_attention_heads=6, encoder_ffn_dim=1536))
-             if random_init else WhisperModel.from_pretrained("openai/whisper-tiny").encoder)
+        a = (WhisperEncoder(WhisperConfig(d_model=d, encoder_layers=n, encoder_attention_heads=h, encoder_ffn_dim=4 * d))
+             if random_init else WhisperModel.from_pretrained(encoder).encoder)
         a = a.float()
         a.config.apply_spec_augment = False                      # we do our own augmentation on the waveform
     if mode != "audio":
@@ -85,6 +89,6 @@ def build(mode, random_init=False):
 
 def load(path, device="cpu"):
     ck = torch.load(path, map_location=device, weights_only=False)
-    m = build(ck["args"]["mode"], ck["args"]["random_init"]).to(device)
+    m = build(ck["args"]["mode"], ck["args"]["random_init"], ck["args"].get("encoder", "openai/whisper-tiny")).to(device)
     m.load_state_dict(ck["model"])
     return m.eval(), ck
