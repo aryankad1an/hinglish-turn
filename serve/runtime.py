@@ -1,5 +1,5 @@
 """Everything needed to run the detector: numpy and onnxruntime only (plus `tokenizers` for the text input)."""
-import json, os, time, unicodedata, zlib
+import json, time, unicodedata, zlib
 import numpy as np
 
 SR, N, TAIL, CHUNK = 16000, 8 * 16000, 3200, 512

@@ -1,5 +1,5 @@
 """Live demo server. ws://host/ws takes 16 kHz mono int16 audio (any chunk size) and JSON messages {"text": "..."} / {"reset": true}."""
-import asyncio, collections, glob, json, os
+import asyncio, collections, json, os
 import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse

@@ -168,7 +168,7 @@ def chart(d, y, gap, S, A):
     ink, soft, grid = "#191919", "#666666", "#e1e0d9"
     pick = [(k, n, c) for pre, n, c in (("fused_", "Ours, fused", "#257de0"), ("smart-turn", "Smart Turn v3.2", "#f47230"), ("namo-v1-hindi", "Namo v1 Hindi", "#00b894")) for k in [next((k for k in S if k.startswith(pre)), None)] if k]
     f, ax = plt.subplots(figsize=(7.2, 4.4), dpi=200); f.patch.set_facecolor("#ffffff"); ax.set_facecolor("#ffffff")
-    hold, ends = y == 0, []
+    hold = y == 0
     T = np.arange(200, 1501, 20)
     x = np.array([(gap[hold] > t).mean() for t in T]); k = x <= .4
     ax.plot(100 * x[k], T[k], color=soft, lw=1.5, ls=(0, (4, 3)), label="Silence timer, any length")

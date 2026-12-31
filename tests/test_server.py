@@ -1,5 +1,5 @@
 """Stream real-time-shaped audio into the running app and check every event.  MODEL_DIR=... python tests/test_server.py"""
-import io, json, os, subprocess, sys
+import io, json, subprocess, sys
 import numpy as np, soundfile as sf
 sys.path.insert(0, ".")
 from fastapi.testclient import TestClient
@@ -18,7 +18,7 @@ def run(c, thr, step=700):
         pcm = (audio.clip(-1, 1) * 32767).astype(np.int16).tobytes()
         for k in range(0, len(pcm), step * 2): w.send_bytes(pcm[k:k + step * 2])
         w.send_bytes(np.zeros(SR // 2, np.int16).tobytes()); w.send_text('{"reset": true}')
-        end = say("हाँ"); w.send_bytes((np.concatenate([quiet(.3), say("मेरा काम हो गया है"), quiet(2.5)]) * 32767).astype(np.int16).tobytes())
+        w.send_bytes((np.concatenate([quiet(.3), say("मेरा काम हो गया है"), quiet(2.5)]) * 32767).astype(np.int16).tobytes())
         while not (ev and ev[-1]["type"] == "turn_end" and sum(e["type"] == "turn_end" for e in ev) == want): ev.append(w.receive_json())
     return ev
 with TestClient(A.app) as c:
