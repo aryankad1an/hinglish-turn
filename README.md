@@ -2,7 +2,38 @@
 
 When a caller pauses, decides whether they have finished or are still thinking. It uses both the sound and the words, targets Hindi and Hindi-English speech, and runs on a CPU without calling any outside service.
 
-**Status:** the full pipeline is built and tested on synthesised speech. The model has not been trained on real data yet, so there are no accuracy figures here. They will come from `runs/report_calls_equal/results.md`.
+## Results
+
+Measured on 31 December 2026, first round of training. Brackets are 95% intervals.
+
+**Real Hindi phone calls** (1,298 pauses from 18 calls; 4 other calls set the thresholds)
+
+| System | AUC | Turns caught at 5% false cutoffs |
+| --- | --- | --- |
+| Whisper Base, audio only | **0.646** [0.604, 0.690] | 11.8% |
+| Fused, tuned on Hindi calls | 0.641 [0.596, 0.686] | 10.6% |
+| Whisper Tiny, audio only | 0.605 [0.554, 0.659] | 9.6% |
+| Smart Turn v3.2 | 0.595 [0.544, 0.644] | 10.4% |
+| Fused, 3 seeds | 0.588 [0.545, 0.639] | 10.1% |
+| Namo v1 Hindi | 0.476 [0.441, 0.511] | 2.2% |
+
+**Smart Turn's public test set, Hindi and English** (7,281 clips)
+
+| System | F1 | AUC | Turns caught at 5% false cutoffs |
+| --- | --- | --- | --- |
+| Fused, trained without real calls | **0.934** | **0.986** [0.983, 0.988] | 93.4% |
+| Fused, trained with real calls, 3 seeds | 0.920 | 0.980 [0.978, 0.983] | 90.6% |
+| Smart Turn v3.2 | 0.843 | 0.967 [0.963, 0.971] | 81.0% |
+
+What this shows:
+
+- **Every model drops sharply on real calls.** Scores near 0.98 on public test clips fall to about 0.6, where 0.5 is a coin flip.
+- **Only the larger audio model beats Smart Turn on real calls beyond the margin of error** (AUC +0.050 [+0.011, +0.092]). The version tuned on Hindi calls is close (+0.045 [-0.005, +0.092]).
+- **Not yet useful on casual calls.** At equal interruptions, none of the models replies reliably faster than a plain silence timer.
+- **Text helps on the public set and not on the calls**, where transcripts are rough.
+- On the public set, our models train on the same collection the test clips come from, limited to Hindi and English, which favours them. Smart Turn covers 23 languages.
+
+The fused model is 146 MB as INT8 and takes 99 ms at the median (124 ms at p95) on a free Kaggle CPU with 2 threads.
 
 ## How it works
 
