@@ -6,7 +6,7 @@ Each speaker is on their own channel, so the label comes from timing, not from a
   dropped   overlap, short acknowledgements ("haan", "hmm"), long silences, anything unclear
 Output has the same layout as prepare.py, so train_audio.py can score it directly.
 """
-import argparse, glob, math, os
+import argparse, glob, json, math, os
 import numpy as np, pandas as pd, soundfile as sf
 from scipy.signal import resample_poly
 
@@ -83,6 +83,8 @@ def main():
     for i in pick:
         sf.write(f"{a.out}/check/{d.id[i]}.wav", audio[i][N - d.n[i]:], SR)
     d.iloc[pick][["id", "call", "pause_s"]].assign(your_label="").to_csv(f"{a.out}/check/labels.csv", index=False)   # blind
+    page = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "check.html")).read()
+    open(f"{a.out}/check/index.html", "w").write(page.replace("[/*ids*/]", json.dumps([d.id[i] for i in pick])))
     print(d.groupby("endpoint_bool").agg(clips=("id", "size"), speakers=("speaker", "nunique"), gap_ms=("gap_ms", "median")))
 
 

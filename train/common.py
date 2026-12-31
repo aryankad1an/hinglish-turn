@@ -1,7 +1,7 @@
 """Shared data loading, features and metrics."""
-import glob
+import glob, os, unicodedata
 import numpy as np, pandas as pd, torch
-from sklearn.metrics import f1_score, roc_auc_score, accuracy_score, balanced_accuracy_score
+from sklearn.metrics import f1_score, roc_auc_score, accuracy_score
 from transformers.audio_utils import mel_filter_bank
 
 SR, N, TAIL = 16000, 8 * 16000, 3200          # TAIL = 200 ms of trailing silence
@@ -16,7 +16,15 @@ class Clips(torch.utils.data.Dataset):
             metas.append(d)
             self.audio.append(np.load(m.replace("meta_", "audio_").replace(".parquet", ".npy"), mmap_mode="r"))
         self.meta = pd.concat(metas, ignore_index=True)
-        self.trim, self.augment = True, False
+        self.trim, self.augment, self.offset = True, False, 0
+        self.meta["text"] = ""
+        t = sorted(glob.glob(f"{folder}/text*.parquet"))
+        self.has_text = bool(t)
+        if t:
+            t = pd.concat(map(pd.read_parquet, t)).drop_duplicates("id").set_index("id").text
+            self.meta["text"] = self.meta.id.map(t).fillna("")
+            missing = (~self.meta.id.isin(t.index)).mean()
+            assert missing < 0.01, f"{folder}: {missing:.1%} of clips have no transcript row"
 
     def __len__(self):
         return len(self.meta)
@@ -28,7 +36,7 @@ class Clips(torch.utils.data.Dataset):
             x = trim_tail(x, int(m.speech_end), N - int(m.n))
         if self.augment:
             x = augment(x)
-        return torch.from_numpy(x.astype(np.float32)), np.float32(m.endpoint_bool), i
+        return torch.from_numpy(x.astype(np.float32)), np.float32(m.endpoint_bool), i + self.offset
 
 
 def trim_tail(x, end, start):
@@ -82,24 +90,38 @@ def threshold_at(y, p, fcr=0.05):
     return float(np.nextafter(h[int(np.floor(fcr * len(h)))], np.inf))
 
 
-def metrics(y, p, thr, boot=1000, seed=0):
+def quick_metrics(y, p, thr=0.5):
     y, p = np.asarray(y).astype(int), np.asarray(p, dtype=np.float64)
+    hat = p >= thr
+    return {"n": len(y), "acc": round(accuracy_score(y, hat), 4), "f1": round(f1_score(y, hat), 4),
+            "auc": round(roc_auc_score(y, p), 4), "false_cutoff": round(float(hat[y == 0].mean()), 4),
+            "catch@5%": round(float((p[y == 1] >= threshold_at(y, p)).mean()), 4)}
 
-    def one(y, p):
-        hat = p >= thr
-        return {"acc": accuracy_score(y, hat), "bal_acc": balanced_accuracy_score(y, hat), "f1": f1_score(y, hat),
-                "auc": roc_auc_score(y, p), "false_cutoff": hat[y == 0].mean(),
-                "catch@5%": (p[y == 1] >= threshold_at(y, p)).mean()}
 
-    r, rng, bs = one(y, p), np.random.default_rng(seed), []
-    while len(bs) < boot:
-        k = rng.integers(0, len(y), len(y))
-        if 0 < y[k].sum() < len(y):
-            bs.append(one(y[k], p[k]))
-    b = pd.DataFrame(bs)
-    out = {"n": len(y)}
-    for k, v in r.items():
-        out[k] = round(float(v), 4)
-        if boot:
-            out[k + "_ci"] = [round(float(q), 4) for q in b[k].quantile([.025, .975])]
-    return out
+def clean_text(t):
+    """Streaming speech-to-text gives no reliable punctuation, and a full stop would hand over the answer."""
+    t = "".join(" " if unicodedata.category(c)[0] in "PS" else c for c in (t or ""))
+    return " ".join(t.split())
+
+
+class HashTokenizer:
+    """Stand-in for dry runs without a download: each word becomes a stable id."""
+    def __call__(self, texts, max_length=64, **_):
+        import zlib
+        ids, mask = np.zeros((len(texts), max_length), np.int64), np.zeros((len(texts), max_length), np.int64)
+        for i, t in enumerate(texts):
+            w = [101] + [1000 + zlib.crc32(x.encode()) % 20000 for x in t.split()][-(max_length - 2):] + [102]
+            ids[i, :len(w)], mask[i, :len(w)] = w, 1
+        return {"input_ids": ids, "attention_mask": mask}
+
+
+def get_tokenizer(random_init=False, name="distilbert-base-multilingual-cased"):
+    if random_init:
+        return HashTokenizer()
+    from transformers import AutoTokenizer
+    return AutoTokenizer.from_pretrained(name, truncation_side="left")          # keep the end of the sentence
+
+
+def encode(tok, texts, max_length=64):
+    e = tok([clean_text(t) for t in texts], max_length=max_length, truncation=True, padding="max_length", return_tensors="np")
+    return e["input_ids"].astype(np.int64), e["attention_mask"].astype(np.int64)

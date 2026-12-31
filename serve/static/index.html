@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hinglish end-of-turn detector</title><link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#191919;--soft:#666;--line:#ddd;--fill:#f5f5f3;--us:#257de0;--timer:#f47230}
+@media(prefers-color-scheme:dark){:root{--bg:#191919;--ink:#efefef;--soft:#9c9c9c;--line:#3a3a38;--fill:#242422;--us:#338ced;--timer:#e76624}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:32px 20px 64px}h1{font-size:26px;line-height:1.2;margin:0 0 8px}p{margin:0 0 16px}.soft{color:var(--soft)}
+button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 16px;min-height:44px;cursor:pointer}
+button.main{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}button:focus-visible,select:focus-visible{outline:3px solid var(--us);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:20px}canvas{width:100%;height:96px;display:block;background:var(--fill);border-radius:8px}
+.lamps{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.lamp{border:2px solid var(--line);border-radius:8px;padding:14px;min-height:112px}
+.lamp b{display:block}.lamp .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.lamp.on.us{border-color:var(--us)}.lamp.on.timer{border-color:var(--timer)}
+.bar{height:10px;background:var(--fill);border-radius:5px;position:relative;margin:8px 0 4px}.bar i{display:block;height:100%;width:0;background:var(--us);border-radius:5px}.bar u{position:absolute;top:-4px;width:2px;height:18px;background:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}th,td{text-align:left;padding:8px 8px 8px 0;border-bottom:1px solid var(--line)}.scroll{overflow-x:auto}
+#msg{min-height:24px}@media(max-width:520px){.lamps{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Has the caller finished, or are they thinking?</h1>
+<p class="soft">Speak Hindi, English or a mix, and pause mid-sentence. At each pause the model decides from how you sound<span id="t1"> and what you said</span>. A plain 800 ms silence timer runs beside it.</p>
+<div class="row"><button class="main" id="mic">Start microphone</button><select id="clip" hidden aria-label="Recorded clip"></select><button id="play" hidden>Play recorded clip</button></div>
+<p id="msg" role="status" class="soft">Audio goes to this server for scoring and is not stored.</p>
+<canvas id="wave" aria-label="Microphone level with decisions marked"></canvas>
+<div class="lamps">
+<div class="lamp us" id="L1"><b>Model</b><span class="v" id="d1">Waiting</span><div class="bar"><i id="p"></i><u id="th"></u></div><span class="soft" id="i1">Chance you have finished</span></div>
+<div class="lamp timer" id="L2"><b>800 ms timer</b><span class="v" id="d2">Waiting</span><br><span class="soft" id="i2">Silence so far is all it knows</span></div></div>
+<p id="said" class="soft"></p>
+<div class="row soft"><span>Interrupted you: model <b id="c1">0</b>, timer <b id="c2">0</b></span><button id="reset">Reset</button></div>
+<div class="scroll"><table><thead><tr><th>Pause</th><th>Chance finished</th><th>Model</th><th>Then you</th><th>Compute</th></tr></thead><tbody id="log"></tbody></table></div>
+<p class="soft" style="margin-top:20px">"Interrupted you" counts a pause where one of them had ended the turn and you carried on within 2 seconds. The transcript, where shown, comes from your browser's own speech recognition.</p>
+</main><script>
+const $=i=>document.getElementById(i),cv=$("wave"),cx=cv.getContext("2d");let ws,ac,src,stream,rec,run=false,lv=[],marks=[],row,c=[0,0],usesText=false,textSeen=0;
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+fetch("/healthz").then(r=>r.json()).then(h=>{usesText=h.uses_text;if(!usesText)$("t1").hidden=true;$("th").style.left=100*h.threshold+"%"});
+fetch("/clips").then(r=>r.json()).then(l=>{if(!l.length)return;$("clip").hidden=$("play").hidden=false;l.forEach(k=>$("clip").add(new Option(k.title,JSON.stringify(k))))});
+function draw(){const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;if(cv.width!=w*d){cv.width=w*d;cv.height=h*d}cx.setTransform(d,0,0,d,0,0);cx.clearRect(0,0,w,h);const n=Math.floor(w/3),s=Math.max(0,lv.length-n);cx.fillStyle=css("--soft");for(let i=s;i<lv.length;i++){const a=Math.max(1,Math.min(1,lv[i]*6)*(h-12));cx.fillRect((i-s)*3,(h-a)/2,2,a)}marks.forEach(m=>{if(m.i>=s){cx.fillStyle=css(m.c);cx.fillRect((m.i-s)*3,0,2,h)}});if(run)requestAnimationFrame(draw)}
+function lamp(l,on,t){$("L"+l).classList.toggle("on",on);$("d"+l).textContent=t}
+function event(e){
+ if(e.type=="busy"){stop();$("msg").textContent="The demo is full. Try again in a minute.";return}
+ if(e.type=="pause"){$("p").style.width=100*e.p+"%";const done=e.decision=="COMPLETE";lamp(1,done,done?"Finished":"Still going");$("i1").textContent=Math.round(100*e.p)+"% sure you have finished"+(e.used_text?", sound and words":", sound only");lamp(2,false,"Waiting");
+  row=$("log").insertRow(0);[e.silence_ms+" ms",Math.round(100*e.p)+"%",done?"Finished":"Still going","",e.ms+" ms"].forEach(t=>row.insertCell().textContent=t);while($("log").rows.length>12)$("log").deleteRow(12);if(done)marks.push({i:lv.length,c:"--us"})}
+ if(e.type=="timer"){lamp(2,true,"Finished");marks.push({i:lv.length,c:"--timer"})}
+ if(e.type=="turn_end"&&e.by=="timeout"){lamp(1,true,"Finished (1.5 s silence)")}
+ if(e.type=="resumed"){if(row)row.cells[3].textContent="carried on after "+e.gap_ms+" ms";const soon=e.gap_ms<=2000;if(soon&&e.model_had_ended)$("c1").textContent=++c[0];if(soon&&e.timer_had_ended)$("c2").textContent=++c[1];lamp(1,false,"Listening");lamp(2,false,"Listening")}}
+function connect(){return new Promise((ok,no)=>{ws=new WebSocket((location.protocol=="https:"?"wss://":"ws://")+location.host+"/ws");ws.binaryType="arraybuffer";ws.onopen=ok;ws.onerror=()=>no(new Error("The server did not answer."));ws.onmessage=m=>event(JSON.parse(m.data));ws.onclose=()=>{if(run)stop()}})}
+const W=`class P extends AudioWorkletProcessor{constructor(){super();this.b=[];this.p=0}process(i){const x=i[0][0];if(!x)return true;const r=sampleRate/16000;while(this.p<x.length){const k=Math.floor(this.p),n=Math.min(x.length,k+Math.max(1,Math.round(r)));let s=0;for(let j=k;j<n;j++)s+=x[j];this.b.push(s/(n-k));this.p+=r}this.p-=x.length;while(this.b.length>=512){const o=new Int16Array(512);let e=0;for(let j=0;j<512;j++){const v=Math.max(-1,Math.min(1,this.b[j]));o[j]=v*32767;e+=v*v}this.b=this.b.slice(512);this.port.postMessage({o,e:Math.sqrt(e/512)},[o.buffer])}return true}};registerProcessor("p",P)`;
+async function pipe(node){await ac.audioWorklet.addModule(URL.createObjectURL(new Blob([W],{type:"text/javascript"})));const n=new AudioWorkletNode(ac,"p");n.port.onmessage=m=>{if(!run)return;lv.push(m.data.e);if(lv.length>4000){lv=lv.slice(2000);marks.forEach(k=>k.i-=2000)}if(ws.readyState==1)ws.send(m.data.o)};node.connect(n);const z=ac.createGain();z.gain.value=0;n.connect(z).connect(ac.destination)}
+function speech(){const R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R||!usesText)return;rec=new R();rec.lang="hi-IN";rec.continuous=rec.interimResults=true;rec.onresult=e=>{let t="";for(let i=Math.max(textSeen,e.resultIndex);i<e.results.length;i++)t+=e.results[i][0].transcript+" ";$("said").textContent=t;if(ws.readyState==1)ws.send(JSON.stringify({text:t}));if(e.results[e.results.length-1].isFinal)textSeen=e.results.length};rec.onend=()=>{textSeen=0;if(run&&rec)try{rec.start()}catch{}};try{rec.start()}catch{}}
+async function start(kind){try{await connect();ac=new AudioContext();run=true;lv=[];marks=[];ws.send('{"reset":true}');lamp(1,false,"Listening");lamp(2,false,"Listening");
+ if(kind=="mic"){stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:false}});src=ac.createMediaStreamSource(stream);await pipe(src);speech();$("mic").textContent="Stop microphone";$("msg").textContent="Listening. Try: \"Mujhe kal ki flight book karni hai aur...\""}
+ else{const k=JSON.parse($("clip").value),b=await ac.decodeAudioData(await(await fetch(k.url)).arrayBuffer());src=ac.createBufferSource();src.buffer=b;await pipe(src);src.connect(ac.destination);if(k.text)ws.send(JSON.stringify({text:k.text}));src.start();src.onended=()=>setTimeout(stop,2000);$("msg").textContent=k.note||"Playing";$("play").textContent="Stop"}
+ draw()}catch(e){stop();$("msg").textContent=e.name=="NotAllowedError"?"Microphone access was refused. Allow it in the browser, or play a recorded clip.":(e.message||"Could not start.")}}
+function stop(){run=false;if(rec){const r=rec;rec=null;r.stop()}if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;if(ws&&ws.readyState<2)ws.close();if(ac&&ac.state!="closed")ac.close();$("mic").textContent="Start microphone";$("play").textContent="Play recorded clip"}
+$("mic").onclick=()=>run?stop():start("mic");$("play").onclick=()=>run?stop():start("clip");$("reset").onclick=()=>{c=[0,0];$("c1").textContent=$("c2").textContent=0;$("log").innerHTML="";marks=[]};
+if(!navigator.mediaDevices){$("mic").disabled=true;$("msg").textContent="The microphone needs an https address."}
+</script></body></html>
