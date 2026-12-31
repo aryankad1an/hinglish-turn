@@ -4,36 +4,48 @@ When a caller pauses, decides whether they have finished or are still thinking. 
 
 ## Results
 
-Measured on 31 December 2026, first round of training. Brackets are 95% intervals.
+Measured on 31 December 2026. Brackets are 95% intervals.
 
 **Real Hindi phone calls** (1,298 pauses from 18 calls; 4 other calls set the thresholds)
 
-| System | AUC | Turns caught at 5% false cutoffs |
-| --- | --- | --- |
-| Whisper Base, audio only | **0.646** [0.604, 0.690] | 11.8% |
-| Fused, tuned on Hindi calls | 0.641 [0.596, 0.686] | 10.6% |
-| Whisper Tiny, audio only | 0.605 [0.554, 0.659] | 9.6% |
-| Smart Turn v3.2 | 0.595 [0.544, 0.644] | 10.4% |
-| Fused, 3 seeds | 0.588 [0.545, 0.639] | 10.1% |
-| Namo v1 Hindi | 0.476 [0.441, 0.511] | 2.2% |
+| System | F1 | AUC | Turns caught at 5% false cutoffs |
+| --- | --- | --- | --- |
+| **Sound + conversation timing, tuned on Hindi calls** | **0.443** | **0.724** [0.686, 0.767] | **22.6%** [17.2, 31.3] |
+| Sound + conversation timing, no Hindi calls used | 0.402 | 0.715 [0.677, 0.758] | 18.7% [13.6, 27.4] |
+| Conversation timing only | 0.233 | 0.692 [0.660, 0.724] | 15.9% [11.1, 22.6] |
+| Sound only, tuned on Hindi calls | 0.389 | 0.668 [0.627, 0.708] | 13.6% [9.7, 17.3] |
+| Sound only | 0.287 | 0.646 [0.604, 0.690] | 11.8% [7.6, 16.9] |
+| Smart Turn v3.2 | 0.218 | 0.595 [0.544, 0.644] | 10.4% [6.0, 17.3] |
+| Namo v1 Hindi | 0.062 | 0.476 [0.441, 0.511] | 2.2% [1.0, 4.2] |
+
+"Tuned on Hindi calls" is always scored on calls the model has not heard. Sound models here use the Whisper Base encoder.
 
 **Smart Turn's public test set, Hindi and English** (7,281 clips)
 
 | System | F1 | AUC | Turns caught at 5% false cutoffs |
 | --- | --- | --- | --- |
-| Fused, trained without real calls | **0.934** | **0.986** [0.983, 0.988] | 93.4% |
-| Fused, trained with real calls, 3 seeds | 0.920 | 0.980 [0.978, 0.983] | 90.6% |
+| Sound + words, trained without real calls | **0.934** | **0.986** [0.983, 0.988] | 93.4% |
+| Sound + words, trained with real calls, 3 seeds | 0.920 | 0.980 [0.978, 0.983] | 90.6% |
 | Smart Turn v3.2 | 0.843 | 0.967 [0.963, 0.971] | 81.0% |
 
 What this shows:
 
-- **Every model drops sharply on real calls.** Scores near 0.98 on public test clips fall to about 0.6, where 0.5 is a coin flip.
-- **Only the larger audio model beats Smart Turn on real calls beyond the margin of error** (AUC +0.050 [+0.011, +0.092]). The version tuned on Hindi calls is close (+0.045 [-0.005, +0.092]).
-- **Not yet useful on casual calls.** At equal interruptions, none of the models replies reliably faster than a plain silence timer.
-- **Text helps on the public set and not on the calls**, where transcripts are rough.
-- On the public set, our models train on the same collection the test clips come from, limited to Hindi and English, which favours them. Smart Turn covers 23 languages.
+- **Public test scores do not carry over to real calls.** Models near 0.98 on public clips fall to about 0.6 on phone calls, where 0.5 is a coin flip.
+- **Who has been talking matters more than how the last words sound.** Timing alone, with no sound or words and no Hindi training, beats every sound-only model here. Smart Turn and Namo are not given it.
+- **Sound and timing together clearly beat Smart Turn** (AUC +0.129 [+0.072, +0.191]).
+- **Replies come sooner.** When the probability sets the wait, replies come 165 ms [101, 203] earlier than with a silence timer that interrupts equally often (667 ms against 832 ms, at 35% of pauses interrupted).
+- **Words help on the public set and not on the calls**, where transcripts are rough.
+- On the clearest two thirds of the clips the order at the top is the same (0.773 against 0.629 for Smart Turn).
 
-The fused model is 146 MB as INT8 and takes 99 ms at the median (124 ms at p95) on a free Kaggle CPU with 2 threads.
+Read these with care:
+
+- It is still a hard problem: at 5% false cutoffs, three in four finished turns are missed.
+- The calls are between people who know each other. People may take turns differently with a voice agent.
+- The combination was designed after earlier scores on these calls had been seen. Its weights were not picked on the calls it is scored on, but a fresh set of calls would be a stricter test.
+- On the public set, our models train on the same collection the test clips come from, limited to Hindi and English, which favours them.
+- The live demo and the VideoSDK plugin do not use conversation timing yet, so they do not reach the top row.
+
+The sound + words model is 146 MB as INT8 and takes 99 ms at the median (124 ms at p95) on a free Kaggle CPU with 2 threads. Shrinking it to INT8 costs some accuracy: F1 0.895 on the public set. The combination has not been timed.
 
 ## How it works
 
@@ -56,7 +68,7 @@ At run time the probability can also set how long to wait: reply at once when su
 
 ## Second round of training
 
-Round-one scores on the Hindi calls were seen before round two was designed (a larger audio encoder, conversation context, and tuning on Hindi calls together). Between round-two models, the choice is made on held-out calls in other languages, not on the Hindi scores.
+Round-one scores on the Hindi calls were seen before round two was designed (a larger audio encoder, conversation timing, and tuning on Hindi calls). On held-out calls in other languages, the simple combination of sound and timing scores highest (AUC 0.753, against 0.740 for the best network that takes both, 0.719 for sound and 0.713 for timing), which is why it is the headline system.
 
 ## What makes the test fair
 
